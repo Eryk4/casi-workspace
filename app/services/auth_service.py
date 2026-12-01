@@ -57,6 +57,10 @@ class PermissionError(AuthError):
     pass
 
 
+class FirstSystemOwnerRefused(AuthError):
+    pass
+
+
 MAX_ACTIVE_DEVICES_PER_ACCOUNT = SESSION_MAX_ACTIVE_DEVICES_PER_ACCOUNT
 
 
@@ -123,6 +127,23 @@ class AuthService:
             actor_user_id=None,
             actor_user=None,
         )
+
+    def provision_first_system_owner(self, login: str, password: str) -> None:
+        """Explicit offline provisioning. Never use development defaults or change existing users."""
+        if (
+            not login.strip() or len(password) < 16 or password != password.strip()
+            or password.casefold() == login.strip().casefold()
+        ):
+            raise FirstSystemOwnerRefused("Nieprawidłowe dane pierwszego właściciela systemu.")
+        with organization_identity_write():
+            if self.user_repository.count_all() != 0:
+                raise FirstSystemOwnerRefused("Baza zawiera już użytkowników.")
+            self.create_user(
+                {"login": login, "password": password, "role": SYSTEM_OWNER_ROLE, "organization_id": None},
+                actor_login="first-system-owner-provisioning",
+                actor_user_id=None,
+                actor_user=None,
+            )
 
     def list_users(
         self,

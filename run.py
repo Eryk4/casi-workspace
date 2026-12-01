@@ -85,9 +85,8 @@ def _print_environment_info() -> None:
     print(f"Bezpieczne ciasteczka sesji: {'wlaczone' if SECURE_COOKIES else 'wylaczone'}")
     if DATABASE_BOOTSTRAP_MODE == "auto" and default_login_hint_enabled():
         print(
-            "Konto startowe administratora: "
-            f"login {DEFAULT_ADMIN_LOGIN}, haslo {DEFAULT_ADMIN_PASSWORD}, "
-            "jesli baza jest pusta i nie nadpisano ich zmiennymi srodowiskowymi."
+            "Konto startowe administratora: tryb auto moze je utworzyc tylko przy pustej bazie. "
+            "Dane logowania nie sa wyswietlane."
         )
     if (
         DATABASE_BOOTSTRAP_MODE == "auto"

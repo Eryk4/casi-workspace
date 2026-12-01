@@ -53,7 +53,21 @@ The provider-neutral backend command is:
 python run.py --mode web --host 0.0.0.0 --port <platform port>
 ```
 
-`web` does not start the legacy email, task-reminder, or knowledge polling loops. The first staging administrator remains a separate future security workflow; never use the local default password.
+`web` does not start the legacy email, task-reminder, or knowledge polling loops. The optional local `auto` startup hint no longer prints credentials. Do not use `auto` in staging or production; it can still create an account with development defaults.
+
+### First system owner on a fresh installation
+
+After schema migration, but before exposing the app, verify that the process points to the intended empty database. In a trusted interactive terminal, use explicit process configuration (`INVOICE_DB_ENGINE=postgresql` and the target DSN from the secret store; for SQLite, `INVOICE_DB_ENGINE=sqlite` and an absolute `INVOICE_SQLITE_PATH` to an existing migrated file). Then run:
+
+```bash
+python -m app.cli.provision_system_owner --apply --login <chosen-login>
+```
+
+Enter a unique password of at least 16 characters twice via the hidden prompt. Do not pass passwords on the command line or store this credential in backend startup configuration. The command does not load local environment files, and it refuses to read a password when hidden input is unavailable.
+
+The command requires the current schema and zero existing users. It creates a global `system_owner` (not an organization owner) and its audit event in one locked transaction. A repeated attempt cannot change the existing account or password. It does not migrate, seed, start HTTP, create a session or initialize storage. A data-migration target that will receive existing users must not be bootstrapped this way before import. Recovering a populated installation with no active system owner is a separate procedure.
+
+SQLite tests cover the command, repeated and concurrent attempts, audit rollback, and unsafe input/configuration. Before production use, exercise the command against disposable PostgreSQL and verify interactive secret entry in the actual operator terminal.
 
 ## Frontend
 

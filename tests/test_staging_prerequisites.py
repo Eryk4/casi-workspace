@@ -119,6 +119,24 @@ class BackendBootstrapModeTests(unittest.TestCase):
     def _services(self):
         return {"auth_service": Mock(), "invoice_service": Mock()}
 
+    def test_auto_login_hint_never_prints_the_configured_password(self) -> None:
+        import run
+
+        password = "Synthetic-test-only-password!"
+        for mode, enabled in (("auto", True), ("auto", False), ("validate", True)):
+            with self.subTest(mode=mode, enabled=enabled):
+                output = io.StringIO()
+                with (
+                    patch.object(run, "DATABASE_BOOTSTRAP_MODE", mode),
+                    patch.object(run, "DEFAULT_ADMIN_PASSWORD", password),
+                    patch.object(run, "default_login_hint_enabled", return_value=enabled),
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(output),
+                ):
+                    run._print_environment_info()
+                logged = output.getvalue()
+                self.assertFalse(password in logged, "Startup output exposed the configured password")
+                self.assertEqual("Konto startowe administratora" in logged, mode == "auto" and enabled)
+
     def test_auto_preserves_schema_admin_and_local_directory_bootstrap(self) -> None:
         import run
 
