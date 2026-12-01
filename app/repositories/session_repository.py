@@ -98,7 +98,7 @@ class SessionRepository:
 
     def count_active_devices_for_user(self, user_id: int, exclude_device_id: str | None = None) -> int:
         query = """
-            SELECT COUNT(*)
+            SELECT COUNT(*) AS device_count
             FROM (
                 SELECT COALESCE(NULLIF(TRIM(COALESCE(device_id, '')), ''), 'session:' || CAST(session_id AS TEXT)) AS device_key
                 FROM user_sessions
@@ -117,4 +117,4 @@ class SessionRepository:
         """
         with get_connection() as connection:
             row = connection.execute(query, tuple(params)).fetchone()
-        return int(row[0] if row else 0)
+        return int(row["device_count"]) if row else 0

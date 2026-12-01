@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest.mock import patch
 
 from app.bootstrap import build_services
 from app.db import reset_database
@@ -14,7 +15,20 @@ from app.domain.constants import (
     BILLING_GENERATE_CAPABILITY,
     WORK_ITEMS_READ_CAPABILITY,
 )
+from app.repositories.session_repository import SessionRepository
 from app.services.auth_service import AuthError
+
+
+class SessionRepositoryRowFormatTests(unittest.TestCase):
+    def test_device_count_reads_named_postgresql_result(self) -> None:
+        with patch("app.repositories.session_repository.get_connection") as get_connection:
+            connection = get_connection.return_value.__enter__.return_value
+            connection.execute.return_value.fetchone.return_value = {"device_count": 3}
+
+            self.assertEqual(SessionRepository().count_active_devices_for_user(42, "device-a"), 3)
+            query, params = connection.execute.call_args.args
+            self.assertIn("COUNT(*) AS device_count", query)
+            self.assertEqual((params[0], params[-1]), (42, "device-a"))
 
 
 class AuthServiceTests(unittest.TestCase):
