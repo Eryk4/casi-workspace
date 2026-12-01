@@ -3,7 +3,7 @@ import { ChevronsLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 import {
   filterNavigationItemsByCapabilities,
-  isNavigationItemActive,
+  findNavigationItem,
   navigationGroups,
   navigationItems,
 } from "@/config/navigation";
@@ -20,6 +20,7 @@ type SidebarProps = {
 
 export function Sidebar({ activePath, capabilities, collapsed, onToggleCollapsed }: SidebarProps) {
   const visibleItems = filterNavigationItemsByCapabilities(navigationItems, capabilities);
+  const activeItem = findNavigationItem(activePath);
 
   return (
     <aside className="app-sidebar" aria-label="Glowna nawigacja">
@@ -55,7 +56,7 @@ export function Sidebar({ activePath, capabilities, collapsed, onToggleCollapsed
               <p className="app-sidebar__group-label">{group.label}</p>
               <div className="app-sidebar__links">
                 {items.map((item) => {
-                  const active = isNavigationItemActive(activePath, item);
+                  const active = activeItem.id === item.id;
                   const Icon = item.icon;
 
                   return (

@@ -7,7 +7,7 @@ from typing import Any
 
 from app.config import KNOWLEDGE_DIR
 from app.config import DEFAULT_ADMIN_LOGIN, DEFAULT_ADMIN_PASSWORD
-from app.db import get_connection
+from app.db import get_connection, organization_identity_write
 from app.domain.constants import MANAGER_ASSISTANT_MODULE
 from app.repositories.invoice_repository import InvoiceRepository
 from app.services.auth_service import AuthService
@@ -2213,6 +2213,11 @@ def _format_amount_label(invoice: dict[str, Any]) -> str:
 
 
 def _ensure_demo_organizations_and_users(auth_service: AuthService) -> None:
+    with organization_identity_write():
+        _provision_demo_organizations_and_users(auth_service)
+
+
+def _provision_demo_organizations_and_users(auth_service: AuthService) -> None:
     users_by_login = {item["login"]: item for item in auth_service.list_users()}
     admin_user = users_by_login.get(DEFAULT_ADMIN_LOGIN)
     if not admin_user:
@@ -2231,21 +2236,28 @@ def _ensure_demo_organizations_and_users(auth_service: AuthService) -> None:
     default_organization = auth_service.organization_repository.get_by_id(int(default_organization["organization_id"])) or default_organization
     organizations_by_slug[default_organization["slug"]] = default_organization
 
+    new_demo_orgs = set()
+    owner_login_by_slug = {
+        "casi": "casi_admin", "misja-robotyka": "robotyka_admin", "biuro-rachunkowe-alfa": "alfa_admin",
+    }
     for payload in SEED_ORGANIZATIONS:
         existing = auth_service.organization_repository.get_by_slug(payload["slug"])
         if existing:
             organization_id = int(existing["organization_id"])
         else:
             created = auth_service.organization_service.create_organization(
-                _organization_seed_fields(payload),
+                {**_organization_seed_fields(payload), "is_active": 0},
                 actor_user=admin_user,
                 actor_login=admin_user["login"],
             )
             organization_id = int(created["organization_id"])
+            new_demo_orgs.add(payload["slug"])
+        settings = _organization_seed_fields(payload)
+        settings.pop("is_active", None)
         auth_service.organization_repository.update(
             organization_id,
             {
-                **_organization_seed_fields(payload),
+                **settings,
                 **_organization_runtime_seed_fields(payload),
             },
         )
@@ -2253,6 +2265,7 @@ def _ensure_demo_organizations_and_users(auth_service: AuthService) -> None:
         if refreshed:
             organizations_by_slug[refreshed["slug"]] = refreshed
 
+    created_logins = set()
     for payload in SEED_USERS:
         if auth_service.user_repository.get_by_login(payload["login"]):
             continue
@@ -2275,6 +2288,22 @@ def _ensure_demo_organizations_and_users(auth_service: AuthService) -> None:
             actor_user_id=admin_user["user_id"],
             actor_user=admin_user,
         )
+        created_logins.add(payload["login"])
+
+    for slug, login in owner_login_by_slug.items():
+        organization = organizations_by_slug.get(slug)
+        if not organization or organization["is_active"] or login not in created_logins:
+            continue
+        # The technical default can be staged by bootstrap. Demo ownership uses an explicit fixture mapping.
+        if slug not in new_demo_orgs and slug != auth_service.organization_repository.DEFAULT_ORGANIZATION_SLUG:
+            continue
+        org_id = organization["organization_id"]
+        status = auth_service.organization_ownership.status(org_id, admin_user)
+        if not status["assignment_required"]:
+            continue
+        owner = auth_service.user_repository.get_by_login(login)
+        auth_service.organization_ownership.change(org_id, admin_user, "assign", {"recipient_user_id": owner["user_id"]})
+        auth_service.organization_service.update_organization(org_id, {"is_active": True}, admin_user, admin_user["login"])
 
 
 def _ensure_demo_billing_data(auth_service: AuthService, billing_service: BillingService) -> None:

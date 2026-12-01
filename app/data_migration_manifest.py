@@ -1573,6 +1573,18 @@ MIGRATION_MANIFEST: tuple[TableMigrationSpec, ...] = (
         representative_fixture_required=True,
     ),
     TableMigrationSpec(
+        source_table='organization_ownership',
+        target_table='organization_ownership',
+        order=74,
+        primary_key=('organization_id',),
+        dependencies=('organizations', 'users', 'organization_memberships'),
+        columns=('organization_id', 'owner_user_id', 'pending_recipient_user_id', 'pending_transfer_id'),
+        category='A_business',
+        migrate=True,
+        sequence_column=None,
+        legacy_source_optional=True,
+    ),
+    TableMigrationSpec(
         source_table='casi_schema_metadata',
         target_table='casi_schema_metadata',
         order=None,

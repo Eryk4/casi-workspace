@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useActiveOrganization } from "@/context/ActiveOrganizationContext";
+import { workspaceViewForPath } from "@/context/WorkspaceOrganizationBoundary";
 import { useInternalNotificationCount } from "@/context/InternalNotificationCountContext";
 import { formatUnreadCount } from "@/modules/notifications/internalNotificationsModel";
 import { shouldShowTopbarPrimaryAction } from "./appShellModel";
@@ -33,6 +34,7 @@ export function Topbar({ currentModule, pathname, sessionAttention = false }: To
   } = useActiveOrganization();
   const showOrganizationSelector = organizations.length > 0 || organizationStatus === "loading";
   const organizationSelectorDisabled = organizationStatus === "loading" || organizations.length <= 1;
+  const isWorkspace = Boolean(workspaceViewForPath(pathname));
   const { unreadCount } = useInternalNotificationCount();
   const unreadCountLabel = formatUnreadCount(unreadCount);
 
@@ -56,7 +58,7 @@ export function Topbar({ currentModule, pathname, sessionAttention = false }: To
         <kbd className="app-topbar__shortcut">Ctrl + K</kbd>
       </div>
       <div className="app-topbar__actions">
-        {showOrganizationSelector ? (
+        {showOrganizationSelector && !isWorkspace ? (
           <label className="app-topbar__organization">
             <span>Organizacja</span>
             <select
@@ -87,14 +89,14 @@ export function Topbar({ currentModule, pathname, sessionAttention = false }: To
             <Link href="/login">Zaloguj się ponownie</Link>
           </div>
         ) : null}
-        {shouldShowTopbarPrimaryAction(currentModule, pathname) ? (
+        {!isWorkspace && shouldShowTopbarPrimaryAction(currentModule, pathname) ? (
           <Button icon={currentModule.id === "daily-brief" ? <RefreshCw size={15} /> : <Plus size={15} />} size="sm" variant="primary">
             {currentModule.actionLabel}
           </Button>
         ) : null}
         <Link className="app-topbar__icon-button" href="/powiadomienia" aria-label="Powiadomienia">
           <Bell aria-hidden="true" size={17} />
-          {unreadCountLabel ? <span>{unreadCountLabel}</span> : null}
+          {unreadCountLabel && !isWorkspace ? <span>{unreadCountLabel}</span> : null}
         </Link>
         <button className="app-topbar__icon-button" type="button" aria-label="Pomoc">
           <CircleHelp aria-hidden="true" size={17} />
@@ -103,7 +105,7 @@ export function Topbar({ currentModule, pathname, sessionAttention = false }: To
           <span className="app-topbar__avatar">EK</span>
           <span className="app-topbar__profile-copy">
             <strong>Eryk Kowalski</strong>
-            <span>Administrator</span>
+            <span>{isWorkspace ? "Konto użytkownika" : "Administrator"}</span>
           </span>
         </button>
       </div>

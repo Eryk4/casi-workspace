@@ -39,7 +39,7 @@ import {
 } from "./billingModel";
 
 export function BillingNextStepsOverviewPage() {
-  const { selectedOrganizationId, selectedOrganization, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, selectedOrganization, status: organizationStatus, billingReadOnly } = useActiveOrganization();
   const [events, setEvents] = useState<BillingNextStepsOverviewEvent[] | null>(null);
   const [loadedOrganizationId, setLoadedOrganizationId] = useState<string | null>(null);
   const [status, setStatus] = useState<BillingStatus>("idle");
@@ -258,7 +258,7 @@ export function BillingNextStepsOverviewPage() {
       {
         key: "action",
         header: "Działanie",
-        render: (row) => row.completionTargetType ? (
+        render: (row) => !billingReadOnly && row.completionTargetType ? (
           <BillingNextStepActionControls
             busy={Boolean(completingId) || snoozeSubmitting}
             completing={completingId === row.id}
@@ -278,7 +278,7 @@ export function BillingNextStepsOverviewPage() {
         ) : <span>Brak bezpiecznej akcji</span>,
       },
     ],
-    [cancelSnooze, completingId, handleComplete, handleSnooze, snoozeDate, snoozeError, snoozeSubmitting, snoozingId, startSnooze],
+    [billingReadOnly, cancelSnooze, completingId, handleComplete, handleSnooze, snoozeDate, snoozeError, snoozeSubmitting, snoozingId, startSnooze],
   );
 
   const organizationMissing = organizationStatus === "ready" && !activeOrganizationId;

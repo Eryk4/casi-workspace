@@ -504,7 +504,7 @@ class TodayDashboardReadModelsTests(HttpServerTestCase):
         self.assertIn("idx_tasks_organization_id", task_details)
         self.assertIn("idx_task_visibility_users_unique", task_details)
         self.assertIn("idx_billing_next_step_events_org", billing_details)
-        self.assertEqual(table_count, 78)
+        self.assertEqual(table_count, 79)
         self.assertEqual(quick_check, "ok")
         print(json.dumps({
             "tasks_preview_queries": 1,

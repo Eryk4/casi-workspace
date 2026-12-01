@@ -168,7 +168,7 @@ class AutomationOperationsHttpTests(HttpServerTestCase):
         )
         self.assertEqual(response.status, 200)
         full_after = self._full_snapshot()
-        self.assertEqual(len(full_before), 78)
+        self.assertEqual(len(full_before), 79)
         for table in full_before:
             if table != "user_sessions":
                 self.assertEqual(full_after[table], full_before[table], table)

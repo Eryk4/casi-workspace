@@ -538,13 +538,8 @@ class BillingNextStepEventsHttpTests(HttpServerTestCase):
                 f"/api/billing/next-step-attention?organization_id={other_organization_id}",
                 headers={"Cookie": organization_admin_cookie},
             )
-        self.assertEqual(response.status, 200, payload.decode("utf-8"))
-        cross_scope_data = json.loads(payload)
-        self.assertEqual(cross_scope_data["organization_id"], organization_id)
-        self.assertEqual(
-            [int(item["billing_next_step_event_id"]) for item in cross_scope_data["candidates"]],
-            candidate_ids,
-        )
+        self.assertEqual(response.status, 403, payload.decode("utf-8"))
+        self.assertNotIn("candidates", json.loads(payload))
         self.assertNotIn("Krok obcej organizacji", payload.decode("utf-8"))
 
         read_state_before_override = self._overview_read_state()

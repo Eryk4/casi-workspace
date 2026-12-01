@@ -5,6 +5,7 @@ import unittest
 from app.bootstrap import build_services
 from app.db import reset_database
 from app.services.organization_service import OrganizationError
+from tests import activate_legacy_default_fixture
 
 
 class OrganizationTests(unittest.TestCase):
@@ -19,6 +20,7 @@ class OrganizationTests(unittest.TestCase):
         self.admin = self.auth_service.list_users()[0]
 
     def test_same_invoice_can_exist_in_two_organizations_without_cross_org_duplicate(self) -> None:
+        activate_legacy_default_fixture(self.services)
         druga_organizacja = self.organization_service.create_organization(
             {"name": "Klient Beta", "slug": "klient-beta", "is_active": 1},
             actor_user=self.admin,

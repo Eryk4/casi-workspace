@@ -113,7 +113,7 @@ function PaymentNextStepList({ rows }: { rows: BillingNextStepRow[] }) {
 }
 
 export function BillingPaymentDetailPage({ paymentId }: { paymentId: number }) {
-  const { selectedOrganizationId, selectedOrganization, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, selectedOrganization, status: organizationStatus, billingReadOnly } = useActiveOrganization();
   const [snapshot, setSnapshot] = useState<BillingCenterSnapshot | null>(null);
   const [reviewStatus, setReviewStatus] = useState<BillingPaymentReviewStatusResponse | null>(null);
   const [status, setStatus] = useState<BillingStatus>("idle");
@@ -359,7 +359,7 @@ export function BillingPaymentDetailPage({ paymentId }: { paymentId: number }) {
                 ) : (
                   <p className="module-note">Brak notatki statusu.</p>
                 )}
-                <form className="module-form" onSubmit={handleReviewStatusSubmit}>
+                {!billingReadOnly ? <form className="module-form" onSubmit={handleReviewStatusSubmit}>
                   <label className="module-field">
                     <span>Status</span>
                     <select
@@ -391,7 +391,7 @@ export function BillingPaymentDetailPage({ paymentId }: { paymentId: number }) {
                   <Button disabled={reviewSubmitting} size="sm" type="submit" variant="primary">
                     {reviewSubmitting ? "Zapisywanie..." : "Zapisz status"}
                   </Button>
-                </form>
+                </form> : null}
                 {reviewStatus?.history.length ? (
                   <div className="billing-context-list" aria-label="Historia statusów operacyjnych">
                     {reviewStatus.history.slice(0, 3).map((item) => (

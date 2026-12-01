@@ -2,7 +2,7 @@
 
 ## Contract
 
-This document is generated from the explicit canonical manifest in `app/data_migration_manifest.py`. The manifest is the only source of truth for one-time data migration coverage. It currently classifies all 78 application tables: 73 persistent tables are migrated and 5 runtime/environment-bound tables are deliberately recreated or discarded.
+This document follows the explicit canonical manifest in `app/data_migration_manifest.py`. The manifest is the only source of truth for one-time data migration coverage. It currently classifies all 79 application tables: 74 persistent tables are migrated and 5 runtime/environment-bound tables are deliberately recreated or discarded.
 
 The migration copies database records only. It does not copy storage objects, seed data, create administrators, load `.env.local`, reset or truncate a target, or merge into a non-empty target.
 
@@ -83,6 +83,7 @@ The migration copies database records only. It does not copy storage objects, se
 | 71 | `internal_notification_schedules` → `internal_notification_schedules` | `A_business` | yes | `internal_notification_schedule_id` | organizations, users | Timestamp: next_run_at_utc, created_at, updated_at | count+primary_keys+canonical_row_hash+relations |
 | 72 | `internal_notification_schedule_runs` → `internal_notification_schedule_runs` | `B_operational_audit` | yes | `internal_notification_schedule_run_id` | internal_notification_schedules, organizations, users | Date: scheduled_local_date, as_of_date; Timestamp: lease_expires_at_utc, next_attempt_at_utc, started_at, finished_at, created_at | count+primary_keys+canonical_row_hash+relations |
 | 73 | `user_module_inbox_state` → `user_module_inbox_state` | `A_business` | yes | `user_module_inbox_state_id` | event_logs, organizations, users | Timestamp: last_seen_at, updated_at | count+primary_keys+canonical_row_hash+relations |
+| 74 | `organization_ownership` → `organization_ownership` | `A_business` | yes | `organization_id` | organizations, users, organization_memberships | — | count+primary_keys+canonical_row_hash+relations |
 | — | `casi_schema_metadata` → `casi_schema_metadata` | `D_runtime_temporary` | no | `schema_key` | — | Timestamp: updated_at | Excluded: Techniczny znacznik wersji schematu jest tworzony przez schema bootstrap targetu. Rebuild: Uruchom python -m app.cli.database_migrate --apply na pustym targetcie. |
 | — | `google_calendar_oauth_states` → `google_calendar_oauth_states` | `D_runtime_temporary` | no | `google_calendar_oauth_state_id` | users | Timestamp: expires_at, created_at | Excluded: Krotkozyjace tokeny state OAuth nie moga byc przenoszone miedzy srodowiskami. Rebuild: Rozpocznij nowy flow OAuth; rekordy wygasaja automatycznie. |
 | — | `system_email_oauth_states` → `system_email_oauth_states` | `D_runtime_temporary` | no | `system_email_oauth_state_id` | users | Timestamp: expires_at, created_at | Excluded: Krotkozyjace tokeny state OAuth nie moga byc przenoszone miedzy srodowiskami. Rebuild: Rozpocznij nowy flow OAuth; rekordy wygasaja automatycznie. |

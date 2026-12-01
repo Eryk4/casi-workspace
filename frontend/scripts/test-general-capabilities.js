@@ -53,17 +53,17 @@ const {
 const { Sidebar } = require("../src/layouts/Sidebar.tsx");
 
 const expectedByRole = {
-  system_owner: ["Automatyzacje", "Rozliczenia", "Work Items"],
-  organization_admin: ["Automatyzacje", "Rozliczenia", "Work Items"],
+  system_owner: ["Automatyzacje", "Rozliczenia", "Generowanie naliczeń", "Work Items"],
+  organization_admin: ["Automatyzacje", "Rozliczenia", "Generowanie naliczeń", "Work Items"],
   coordinator: ["Automatyzacje", "Work Items"],
-  operator: ["Work Items"],
+  operator: ["Generowanie naliczeń", "Work Items"],
   guest: [],
 };
 const capabilitiesByRole = {
-  system_owner: ["work_items.read", "billing.read", "automation.read", "automation.manage"],
-  organization_admin: ["work_items.read", "billing.read", "automation.read", "automation.manage"],
+  system_owner: ["work_items.read", "billing.read", "automation.read", "automation.manage", "billing.charges.generate", "billing.models.manage"],
+  organization_admin: ["work_items.read", "billing.read", "automation.read", "automation.manage", "billing.charges.generate", "billing.models.manage"],
   coordinator: ["work_items.read", "automation.read"],
-  operator: ["work_items.read"],
+  operator: ["work_items.read", "billing.charges.generate"],
   guest: [],
 };
 
@@ -83,7 +83,7 @@ for (const role of Object.keys(expectedByRole)) {
       onToggleCollapsed: () => {},
     }),
   );
-  for (const label of ["Automatyzacje", "Rozliczenia", "Work Items"]) {
+  for (const label of ["Automatyzacje", "Rozliczenia", "Generowanie naliczeń", "Work Items"]) {
     const expected = expectedByRole[role].includes(label);
     assert.equal(markup.includes(`>${label}<`), expected, `${role}: ${label}`);
   }

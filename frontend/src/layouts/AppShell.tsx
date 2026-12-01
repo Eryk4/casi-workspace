@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { findNavigationItem } from "@/config/navigation";
 import { ActiveOrganizationProvider, useActiveOrganization } from "@/context/ActiveOrganizationContext";
 import { InternalNotificationCountProvider } from "@/context/InternalNotificationCountContext";
+import { WorkspaceOrganizationBoundary, workspaceViewForPath } from "@/context/WorkspaceOrganizationBoundary";
 import { AUTH_REQUIRED_EVENT } from "@/lib/api";
 
 import { shouldClearSessionAttentionForPath } from "./appShellModel";
@@ -77,6 +78,7 @@ function AppShellFrame({
   sidebarCollapsed,
 }: AppShellFrameProps) {
   const organizationContext = useActiveOrganization();
+  const workspaceView = workspaceViewForPath(pathname);
 
   return (
     <div className="app-shell" data-sidebar-collapsed={sidebarCollapsed}>
@@ -88,13 +90,15 @@ function AppShellFrame({
       />
       <div className="app-shell__workspace">
         <Topbar currentModule={currentModule} pathname={pathname} sessionAttention={sessionAttention} />
-        <OrganizationContextBanner
+        {!workspaceView ? <OrganizationContextBanner
           error={organizationContext.error}
           organizationCount={organizationContext.organizations.length}
           selectedOrganizationId={organizationContext.selectedOrganizationId}
           status={organizationContext.status}
-        />
-        <MainContent>{children}</MainContent>
+        /> : null}
+        <MainContent>{workspaceView
+          ? <WorkspaceOrganizationBoundary view={workspaceView} routeKey={pathname}>{children}</WorkspaceOrganizationBoundary>
+          : children}</MainContent>
       </div>
     </div>
   );

@@ -322,7 +322,7 @@ class AutomationActivitySchemaTests(unittest.TestCase):
             try:
                 self.assertEqual(before, self._snapshot(connection))
                 tables = connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0]
-                self.assertEqual(tables, 78)
+                self.assertEqual(tables, 79)
                 for table, index_name in self._index_tables().items():
                     occurrences = connection.execute(
                         "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?", (index_name,)

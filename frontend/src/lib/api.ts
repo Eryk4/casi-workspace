@@ -30,6 +30,53 @@ export type ApiRequestOptions = {
   query?: ApiQuery;
 };
 
+export type OrganizationOwnershipStatus = {
+  owner_user_id: number | null;
+  organization_active: boolean;
+  assignment_required: boolean;
+  can_assign: boolean;
+  can_activate: boolean;
+  can_offer: boolean;
+  candidates: { user_id: number; display_name: string; role: string }[];
+  pending: {
+    transfer_id: string; recipient_user_id: number; can_accept: boolean; can_cancel: boolean;
+  } | null;
+};
+
+export type ChargeGenerationModel = {
+  billing_model_id: number;
+  name: string;
+  school_year: string;
+  settlement_mode: string;
+};
+
+export type ChargeGenerationInput = {
+  billing_model_id: number;
+  period_label: string;
+  due_date: string;
+  lesson_count: number;
+};
+
+export type ChargeGenerationResult = Omit<ChargeGenerationInput, "billing_model_id"> & {
+  charge_count: number;
+  total_amount: number;
+  charges: { student_full_name: string; base_amount: number; total_amount: number }[];
+};
+
+export type ChargeGenerationPreview = ChargeGenerationResult & { preview_token: string };
+
+export type BillingEditableModel = ChargeGenerationModel & {
+  lesson_day: string | null;
+  notes: string | null;
+  contract_required: number;
+  monthly_rate_amount: number | null;
+  semester_rate_amount: number | null;
+  sibling_discount_amount: number;
+  large_family_discount_amount: number;
+  intro_free_lessons_count: number;
+  is_active: number;
+};
+
 const API_BASE_PATH = "/api";
 export const AUTH_REQUIRED_EVENT = "casi:auth-required";
 const DASHBOARD_CARD_KEYS = [
@@ -179,7 +226,26 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   return payload as T;
 }
 
+export type WorkspaceOrganization = {
+  id: number;
+  name: string;
+  role: string;
+  capabilities: string[];
+  legacy_writes: boolean;
+};
+
 export const api = {
+  workspaceOrganizations: () => apiRequest<WorkspaceOrganization[]>("/workspace/organizations"),
+  organizationOwnership: (id: string) =>
+    apiRequest<OrganizationOwnershipStatus>(`/organizations/${id}/ownership`),
+  changeOrganizationOwnership: (
+    id: string, action: "assign" | "offer" | "accept" | "cancel",
+    body: { recipient_user_id: number } | { transfer_id: string },
+  ) => apiRequest<OrganizationOwnershipStatus>(`/organizations/${id}/ownership/${action}`, { method: "POST", body }),
+  provisionOrganization: (body: { name: string; initial_admin: { login: string; display_name: string; password: string } }) =>
+    apiRequest<{ organization_id: number; owner_user_id: number }>("/organizations", { method: "POST", body }),
+  activateOwnedOrganization: (id: string) =>
+    apiRequest<unknown>(`/organizations/${id}`, { method: "PATCH", body: { is_active: true } }),
   meta: () => apiRequest<Record<string, unknown>>("/meta"),
   currentSession: () => apiRequest<CurrentSession>("/session/current"),
   login: (login: string, password: string) =>
@@ -383,6 +449,18 @@ export const api = {
     }),
   billingStudents: (query?: ApiQuery) => apiRequest<Record<string, unknown>>("/billing/students", { query }),
   billingCharges: (query?: ApiQuery) => apiRequest<Record<string, unknown>>("/billing/charges", { query }),
+  chargeGenerationModels: (query: ApiQuery) => apiRequest<ChargeGenerationModel[]>("/billing/charge-generation/models", { query }),
+  chargeGenerationPeriods: (query: ApiQuery) => apiRequest<string[]>("/billing/charge-generation/periods", { query }),
+  chargeGenerationResult: (query: ApiQuery) => apiRequest<ChargeGenerationResult>("/billing/charge-generation/result", { query }),
+  previewChargeGeneration: (body: ChargeGenerationInput, query: ApiQuery) =>
+    apiRequest<ChargeGenerationPreview>("/billing/charge-generation/preview", { method: "POST", body, query }),
+  confirmChargeGeneration: (body: ChargeGenerationInput & { preview_token: string }, query: ApiQuery) =>
+    apiRequest<ChargeGenerationResult>("/billing/charge-generation/confirm", { method: "POST", body, query }),
+  billingModelsForAdministration: (query: ApiQuery) => apiRequest<BillingEditableModel[]>("/billing/models", { query }),
+  saveBillingModel: (id: number | null, body: Record<string, unknown>, query: ApiQuery) =>
+    apiRequest<BillingEditableModel>(id ? `/billing/models/${id}` : "/billing/models", {
+      method: id ? "PATCH" : "POST", body, query,
+    }),
   organizations: () => apiRequest<Record<string, unknown>>("/organizations"),
   users: () => apiRequest<Record<string, unknown>>("/users"),
 };

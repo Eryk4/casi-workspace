@@ -4,10 +4,12 @@ import json
 import re
 from typing import Any
 
-from app.domain.constants import GUEST_ROLE, ORGANIZATION_MODULE_CODES
+from app.db import organization_identity_write
+from app.domain.constants import GUEST_ROLE, ORGANIZATION_MODULE_CODES, SYSTEM_OWNER_ROLE
 from app.repositories.event_repository import EventRepository
 from app.repositories.organization_repository import OrganizationRepository
 from app.repositories.user_repository import UserRepository
+from app.services.organization_ownership_service import has_organization_owner
 from app.utils import now_iso
 
 
@@ -140,12 +142,24 @@ class OrganizationService:
         actor_user: dict[str, Any],
         actor_login: str,
     ) -> dict[str, Any]:
+        with organization_identity_write():
+            actor = self.user_repository.get_by_id(int(actor_user["user_id"]))
+            if not actor or not actor["is_active"]:
+                raise OrganizationPermissionError("Wymagane aktywne konto.")
+            actor["is_global_admin"] = actor["role"] == SYSTEM_OWNER_ROLE and actor["organization_id"] is None
+            return self._update_organization(organization_id, payload, actor, actor_login)
+
+    def _update_organization(
+        self, organization_id: int, payload: dict, actor_user: dict, actor_login: str,
+    ) -> dict[str, Any]:
         current = self.get_organization_for_settings(organization_id, actor_user)
         if not actor_user.get("is_global_admin") and "is_active" in payload:
             requested_active = 1 if payload.get("is_active") not in {False, 0, "0", "false"} else 0
             if int(current.get("is_active") or 0) != requested_active:
                 raise OrganizationPermissionError("Tylko Wlasciciel systemu moze aktywowac albo dezaktywowac organizacje.")
         normalized = self._normalize_payload(payload, current=current)
+        if not current["is_active"] and normalized.get("is_active") and not has_organization_owner(organization_id):
+            raise OrganizationError("Przypisz aktywnego właściciela przed aktywacją organizacji.")
         enabled_modules = normalized.pop("enabled_modules", None)
         if enabled_modules is not None and not actor_user.get("is_global_admin"):
             if sorted(enabled_modules) != sorted(current.get("enabled_modules") or []):

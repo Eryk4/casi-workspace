@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Table, type TableColumn } from "@/components/ui/Table";
 import { ApiError, api } from "@/lib/api";
+import { OrganizationOwnershipPanel } from "./OrganizationOwnershipPanel";
 import {
   SETTINGS_ADMIN_ACTIONS_ENABLED,
   SETTINGS_ENDPOINTS,
@@ -136,7 +137,7 @@ export function SettingsPage() {
     <div className="module-page settings-page">
       <PageHeader
         badgeTone={status === "ready" ? "success" : status === "error" ? "warning" : "info"}
-        description="Bezpieczny, tylko-do-odczytu podglad konfiguracji konta, organizacji, uprawnien i statusu srodowiska."
+        description="Konfiguracja i dostęp w CASI. W tym panelu możesz też sprawdzić i obsłużyć własność organizacji."
         eyebrow={status === "ready" ? "Dane live" : "Konfiguracja"}
         title="Ustawienia"
         actions={
@@ -155,13 +156,16 @@ export function SettingsPage() {
         />
       ) : null}
 
+      {snapshot?.currentUser && <OrganizationOwnershipPanel user={snapshot.currentUser}
+        organizations={snapshot.organizations} onOrganizationCreated={loadSettings} />}
+
       {hasData && kpis && snapshot ? (
         <>
           <section className="module-kpi-row" aria-label="Podsumowanie ustawien">
             <Card className="module-metric">
               <span className="module-metric__label">Tryb ekranu</span>
-              <strong>{kpis.readOnlyMode}</strong>
-              <span>Bez edycji profilu, rol, sekretow, modulow i sesji.</span>
+              <strong>Podgląd i własność</strong>
+              <span>Bez ogólnej edycji profilu, sekretów i sesji.</span>
             </Card>
             <Card className="module-metric">
               <span className="module-metric__label">Organizacje</span>
@@ -251,7 +255,7 @@ export function SettingsPage() {
           </Card>
 
           <Card
-            description="Ustawienia sa teraz bezpiecznym ekranem informacyjnym w Next, zbudowanym na istniejacych endpointach."
+            description="Operacje własności są ograniczone przez API. Pozostałe ustawienia mają charakter informacyjny."
             title="Kontrakt bezpieczenstwa"
           >
             <div className="module-action-strip">

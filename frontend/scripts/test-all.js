@@ -16,6 +16,7 @@ const tests = [
   "test-documents.js",
   "test-document-detail.js",
   "test-billing.js",
+  "test-billing-charge-generation-dom.js",
   "test-billing-next-steps-overview.js",
   "test-billing-next-steps-overview-dom.js",
   "test-internal-notifications.js",
@@ -34,6 +35,7 @@ const tests = [
   "test-contractor-detail.js",
   "test-reports.js",
   "test-settings.js",
+  "test-organization-ownership-dom.js",
 ];
 
 const scriptsDir = __dirname;

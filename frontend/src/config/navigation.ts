@@ -27,6 +27,7 @@ export type NavigationItem = {
     | "documents"
     | "invoices"
     | "billing"
+    | "billing-charge-generation"
     | "crm"
     | "work-items"
     | "reports"
@@ -166,6 +167,20 @@ export const navigationItems: NavigationItem[] = [
     readinessLabel: "Produkt v1",
     primaryEndpoint: "/api/billing/ledger/balances",
     requiredCapabilities: ["billing.read"],
+  },
+  {
+    id: "billing-charge-generation",
+    label: "Generowanie naliczeń",
+    path: "/rozliczenia/naliczenia",
+    icon: ClipboardList,
+    group: "operations",
+    component: "BillingChargeGenerationPage",
+    description: "Podgląd, zatwierdzenie i wynik naliczeń dla modelu i okresu.",
+    actionLabel: "Przygotuj podgląd",
+    readiness: "live",
+    readinessLabel: "Produkt v1",
+    primaryEndpoint: "/api/billing/charge-generation/models",
+    requiredCapabilities: ["billing.charges.generate"],
   },
   {
     id: "crm",

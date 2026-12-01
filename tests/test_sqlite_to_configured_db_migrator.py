@@ -336,7 +336,7 @@ class SQLiteToConfiguredDbMigratorTests(unittest.TestCase):
 
         for table_name in ACCESS_CORE_TABLES:
             self.assertNotIn(table_name, report["tables_missing_from_migrator"])
-        self.assertEqual(len(report["migrator_tables"]), 73)
+        self.assertEqual(len(report["migrator_tables"]), 74)
         self.assertEqual(len(report["tables_missing_from_migrator"]), 0)
         self.assertEqual(report["blocker_count"], 0)
 

@@ -111,6 +111,47 @@ class BillingRepository:
                 "billing_model_id",
             )
 
+    def update_model(self, model_id: int, organization_id: int, fields: dict[str, Any]) -> None:
+        columns = (
+            "name", "profile_type", "school_year", "lesson_day", "settlement_mode",
+            "monthly_rate_amount", "semester_rate_amount", "sibling_discount_amount",
+            "large_family_discount_amount", "intro_free_lessons_count", "contract_required",
+            "notes", "is_active",
+        )
+        assignments = ", ".join(f"{column} = ?" for column in columns)
+        with get_connection() as connection:
+            connection.execute(
+                f"UPDATE billing_models SET {assignments}, updated_at = ? WHERE billing_model_id = ? AND organization_id = ?",
+                (*[fields[column] for column in columns], now_iso(), model_id, organization_id),
+            )
+
+    def list_generated_periods(self, organization_id: int, model_id: int) -> list[str]:
+        with get_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT period_label FROM billing_charge_batches
+                WHERE organization_id = ? AND billing_model_id = ?
+                ORDER BY billing_charge_batch_id DESC LIMIT 100
+                """,
+                (organization_id, model_id),
+            ).fetchall()
+        return [str(row["period_label"]) for row in rows]
+
+    def list_charge_generation_result_rows(self, organization_id: int, batch_id: int) -> list[dict[str, Any]]:
+        with get_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT s.full_name AS student_full_name, c.base_amount, c.total_amount
+                FROM billing_charges c
+                JOIN billing_students s
+                  ON s.billing_student_id = c.billing_student_id AND s.organization_id = c.organization_id
+                WHERE c.organization_id = ? AND c.billing_charge_batch_id = ?
+                ORDER BY c.billing_charge_id DESC
+                """,
+                (organization_id, batch_id),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def list_payers(
         self,
         organization_id: int | None = None,

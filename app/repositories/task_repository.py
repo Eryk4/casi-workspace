@@ -8,8 +8,17 @@ from app.utils import future_local_datetime_value, now_iso, now_local_datetime_v
 
 
 class TaskRepository:
-    def _build_visibility_condition(self) -> str:
-        return """
+    def _build_visibility_condition(self, *, allow_membership: bool = False) -> str:
+        viewer_scope = "viewer.organization_id = t.organization_id"
+        if allow_membership:
+            viewer_scope = """
+                viewer.is_active = 1 AND EXISTS (
+                    SELECT 1 FROM organization_memberships m
+                    WHERE m.user_id = viewer.user_id AND m.organization_id = t.organization_id
+                      AND m.membership_status = 'active'
+                )
+            """
+        return f"""
             (
                 (
                     t.visibility_scope = 'organizacja'
@@ -17,7 +26,7 @@ class TaskRepository:
                         SELECT 1
                         FROM users viewer
                         WHERE viewer.user_id = ?
-                          AND viewer.organization_id = t.organization_id
+                          AND ({viewer_scope})
                     )
                 )
                 OR t.owner_user_id = ?
@@ -36,6 +45,8 @@ class TaskRepository:
         filters: dict[str, Any] | None = None,
         organization_id: int | None = None,
         viewer_user_id: int | None = None,
+        *,
+        allow_membership: bool = False,
     ) -> list[dict[str, Any]]:
         filters = filters or {}
         params: list[Any] = []
@@ -45,7 +56,7 @@ class TaskRepository:
             conditions.append("t.organization_id = ?")
             params.append(organization_id)
         if viewer_user_id is not None:
-            conditions.append(self._build_visibility_condition())
+            conditions.append(self._build_visibility_condition(allow_membership=allow_membership and organization_id is not None))
             params.extend([viewer_user_id, viewer_user_id, viewer_user_id, viewer_user_id])
 
         search = str(filters.get("search") or "").strip()
@@ -272,6 +283,8 @@ class TaskRepository:
         task_id: int,
         organization_id: int | None = None,
         viewer_user_id: int | None = None,
+        *,
+        allow_membership: bool = False,
     ) -> dict[str, Any] | None:
         params: list[Any] = [task_id]
         query = """
@@ -316,7 +329,7 @@ class TaskRepository:
             query += " AND t.organization_id = ?"
             params.append(organization_id)
         if viewer_user_id is not None:
-            query += f" AND {self._build_visibility_condition()}"
+            query += f" AND {self._build_visibility_condition(allow_membership=allow_membership and organization_id is not None)}"
             params.extend([viewer_user_id, viewer_user_id, viewer_user_id, viewer_user_id])
         with get_connection() as connection:
             row = connection.execute(query, params).fetchone()

@@ -124,7 +124,7 @@ const commentColumns: Array<TableColumn<DocumentCommentRow>> = [
 ];
 
 export function DocumentDetailPage({ documentId: requestedDocumentId }: { documentId: number }) {
-  const { selectedOrganizationId, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, status: organizationStatus, capabilities } = useActiveOrganization();
   const [detail, setDetail] = useState<KnowledgeDocumentDetail | null>(null);
   const [workItems, setWorkItems] = useState<WorkItemRecord[]>([]);
   const [status, setStatus] = useState<DocumentDetailStatus>("idle");
@@ -196,6 +196,10 @@ export function DocumentDetailPage({ documentId: requestedDocumentId }: { docume
   const canShowDetail = canRenderDocumentDetail(status, detail);
   const organizationMissing = organizationStatus === "ready" && !canUseDocumentDetailOrganizationScope(selectedOrganizationId);
   const readyWithoutDetail = !organizationMissing && isDocumentDetailEmpty(status, detail);
+  const documentFileUrl = selectedOrganizationId && canShowDetail && detail?.is_downloadable
+    ? `/api/knowledge/documents/${requestedDocumentId}`
+    : null;
+  const scopeQuery = `?organization_id=${encodeURIComponent(selectedOrganizationId ?? "")}`;
 
   return (
     <div className="module-page document-detail-page">
@@ -213,6 +217,14 @@ export function DocumentDetailPage({ documentId: requestedDocumentId }: { docume
             <Button disabled={status === "loading"} icon={<RefreshCw size={15} />} onClick={loadDetail} size="sm">
               Odśwież
             </Button>
+            {documentFileUrl && ["pdf", "image", "text"].includes(detail?.file_preview_kind ?? "") &&
+              (capabilities?.includes("knowledge.download") || capabilities?.includes("knowledge.manage")) ? (
+                <a className="ui-button ui-button--secondary ui-button--sm" href={`${documentFileUrl}/preview-file${scopeQuery}`}
+                  target="_blank" rel="noopener noreferrer">Podgląd pliku</a>
+              ) : null}
+            {documentFileUrl && capabilities?.includes("knowledge.download") ? (
+              <a className="ui-button ui-button--secondary ui-button--sm" href={`${documentFileUrl}/download${scopeQuery}`}>Pobierz plik</a>
+            ) : null}
           </>
         }
       />

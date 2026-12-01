@@ -836,3 +836,15 @@ Every UI, architecture, automation, AI, and infrastructure decision should suppo
 - maintainability,
 - production readiness,
 - practical delivery.
+
+---
+
+# 34. Working With the Product Owner
+
+- Keep work and decisions in this conversation. The user is the product owner and architect: they set goals, expected behavior, and priorities. Codex leads implementation, diagnosis, testing, and documentation.
+- Carry out clear requests within scope. Make routine, reversible decisions autonomously. Diagnose failures and try a reasonable alternative before handing a task back. If user action is necessary, prepare everything possible and ask for one concrete step.
+- Ask before material trade-offs affecting behavior, data, cost, or maintenance. Explain the options plainly and give a recommendation. Honor existing approvals within their scope; these instructions do not authorize deployment, publication, data deletion, or other additional actions.
+- State what was implemented, what tools and tests actually verified, what the user confirmed, and what remains unverified. Report failures and partial results honestly.
+- End each work turn with a plain-language summary: what works, what was fixed or remains open, and what happens next. Put a technical handoff in a separate copyable block only when requested.
+- Start and end each user-facing message with the actual current date and time in Europe/Warsaw; obtain the time rather than guessing it.
+- Keep project status, decisions, test results, startup instructions, and open issues in repository documentation; do not rely on conversation memory alone.

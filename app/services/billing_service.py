@@ -4,9 +4,12 @@ import csv
 from datetime import date, datetime
 import hashlib
 import io
+import json
+import math
 import re
 from typing import Any
 
+from app.db import billing_organization_write
 from app.domain.constants import BILLING_TRANSACTION_MATCH_STATUSES
 from app.services.billing_ledger_service import BillingLedgerService
 from app.repositories.billing_repository import BillingRepository
@@ -56,6 +59,10 @@ BILLING_NEXT_STEP_TYPES = {
     "other",
 }
 BILLING_NEXT_STEP_EVENT_ACTIONS = {"planned", "completed", "snoozed"}
+
+
+class BillingChargePreviewChanged(ValueError):
+    pass
 
 
 class BillingService:
@@ -260,7 +267,39 @@ class BillingService:
     ) -> dict[str, Any]:
         if organization_id is None:
             raise ValueError("Wybierz organizacje przed dodaniem modelu rozliczen.")
+        with billing_organization_write(organization_id):
+            return self._save_model(payload, actor_user=actor_user, actor=actor, organization_id=organization_id)
 
+    def update_model(
+        self, model_id: int, payload: dict[str, Any], *, actor_user: dict[str, Any],
+        actor: str, organization_id: int,
+    ) -> dict[str, Any] | None:
+        with billing_organization_write(organization_id):
+            current = self.billing_repository.get_model_by_id(model_id, organization_id=organization_id)
+            if current is None:
+                return None
+            editable_fields = {
+                "name", "profile_type", "school_year", "lesson_day", "settlement_mode",
+                "monthly_rate_amount", "semester_rate_amount", "sibling_discount_amount",
+                "large_family_discount_amount", "intro_free_lessons_count", "contract_required",
+                "notes", "is_active",
+            }
+            if not payload or payload.keys() - editable_fields:
+                raise ValueError("Podaj pola modelu rozliczeń do zmiany.")
+            if any(
+                key in payload and str(payload[key]).strip() != current[key]
+                for key in ("school_year", "settlement_mode")
+            ) and self.billing_repository.list_generated_periods(organization_id, model_id):
+                raise ValueError("Nie zmieniaj roku ani trybu modelu z zapisanymi naliczeniami. Utwórz nowy model.")
+            return self._save_model(
+                {**current, **payload}, actor_user=actor_user, actor=actor,
+                organization_id=organization_id, model_id=model_id,
+            )
+
+    def _save_model(
+        self, payload: dict[str, Any], *, actor_user: dict[str, Any], actor: str,
+        organization_id: int, model_id: int | None = None,
+    ) -> dict[str, Any]:
         organization = self.organization_repository.get_by_id(organization_id)
         if not organization or not organization.get("is_active"):
             raise ValueError("Wybrana organizacja nie istnieje albo jest nieaktywna.")
@@ -293,44 +332,47 @@ class BillingService:
             raise ValueError("Dla modelu semestralnego podaj stawke za zajecia semestralne.")
 
         existing = self.billing_repository.get_model_by_name(name, organization_id=organization_id)
-        if existing:
+        if existing and int(existing["billing_model_id"]) != model_id:
             raise ValueError("Model rozliczen o tej nazwie jest juz dodany w tej organizacji.")
 
-        model_id = self.billing_repository.create_model(
-            {
-                "organization_id": organization_id,
-                "name": name,
-                "profile_type": profile_type,
-                "school_year": school_year,
-                "lesson_day": lesson_day,
-                "settlement_mode": settlement_mode,
-                "monthly_rate_amount": monthly_rate_amount,
-                "semester_rate_amount": semester_rate_amount,
-                "sibling_discount_amount": sibling_discount_amount,
-                "large_family_discount_amount": large_family_discount_amount,
-                "intro_free_lessons_count": intro_free_lessons_count,
-                "contract_required": contract_required,
-                "notes": notes,
-                "is_active": 1 if payload.get("is_active", True) not in {False, 0, "0", "false"} else 0,
-            }
-        )
+        fields = {
+            "organization_id": organization_id,
+            "name": name,
+            "profile_type": profile_type,
+            "school_year": school_year,
+            "lesson_day": lesson_day,
+            "settlement_mode": settlement_mode,
+            "monthly_rate_amount": monthly_rate_amount,
+            "semester_rate_amount": semester_rate_amount,
+            "sibling_discount_amount": sibling_discount_amount,
+            "large_family_discount_amount": large_family_discount_amount,
+            "intro_free_lessons_count": intro_free_lessons_count,
+            "contract_required": contract_required,
+            "notes": notes,
+            "is_active": 1 if payload.get("is_active", True) not in {False, 0, "0", "false"} else 0,
+        }
+        editing = model_id is not None
+        if model_id is None:
+            model_id = self.billing_repository.create_model(fields)
+        else:
+            self.billing_repository.update_model(model_id, organization_id, fields)
         created = self.billing_repository.get_model_by_id(model_id, organization_id=organization_id)
         assert created is not None
 
         self.event_repository.log(
-            event_type="billing_model_created",
+            event_type="billing_model_updated" if editing else "billing_model_created",
             invoice_id=None,
             organization_id=organization_id,
             source="BILLING",
             status_before=None,
             status_after="aktywny" if created.get("is_active") else "nieaktywny",
-            decision_reason=f"Dodano model rozliczen {created['name']}.",
+            decision_reason=f"{'Zmieniono' if editing else 'Dodano'} model rozliczen {created['name']}.",
             actor=actor,
             details={
                 "billing_model_id": model_id,
                 "school_year": created["school_year"],
                 "settlement_mode": created["settlement_mode"],
-                "created_by_user_id": actor_user.get("user_id"),
+                ("updated_by_user_id" if editing else "created_by_user_id"): actor_user.get("user_id"),
             },
         )
         return created
@@ -1180,6 +1222,77 @@ class BillingService:
             },
         )
 
+    def list_charge_generation_models(self, organization_id: int) -> list[dict[str, Any]]:
+        return [
+            {key: model[key] for key in ("billing_model_id", "name", "school_year", "settlement_mode")}
+            for model in self.billing_repository.list_models(organization_id=organization_id, only_active=True)
+        ]
+
+    def list_charge_generation_periods(self, organization_id: int, model_id: int) -> list[str]:
+        if not self.billing_repository.get_model_by_id(model_id, organization_id=organization_id):
+            raise ValueError("Nie znaleziono modelu rozliczeń w tej organizacji.")
+        return self.billing_repository.list_generated_periods(organization_id, model_id)
+
+    @staticmethod
+    def _charge_generation_view(batch: dict, charges: list[dict]) -> dict:
+        # Keep contacts, payment identifiers, audit actors and free-form notes out of this contract.
+        return {
+            "period_label": batch["period_label"],
+            "due_date": batch["due_date"],
+            "lesson_count": batch["lesson_count"],
+            "charge_count": len(charges),
+            "total_amount": round(sum(float(row["total_amount"]) for row in charges), 2),
+            "charges": [
+                {key: row[key] for key in ("student_full_name", "base_amount", "total_amount")}
+                for row in charges
+            ],
+        }
+
+    def get_charge_generation_result(self, organization_id: int, model_id: int, period_label: str) -> dict | None:
+        batch = self.billing_repository.get_charge_batch_by_model_and_period(
+            organization_id=organization_id, billing_model_id=model_id, period_label=period_label.strip(),
+        )
+        if batch is None:
+            return None
+        charges = self.billing_repository.list_charge_generation_result_rows(
+            organization_id, batch["billing_charge_batch_id"],
+        )
+        return self._charge_generation_view(batch, charges)
+
+    def preview_charge_generation(self, payload: dict[str, Any], *, organization_id: int) -> dict[str, Any]:
+        self._validate_charge_generation_request(payload, confirm=False)
+        return self._generate_charges(payload, organization_id=organization_id, preview=True)
+
+    def confirm_charge_generation(
+        self, payload: dict[str, Any], *, organization_id: int, actor_user: dict[str, Any], actor: str,
+    ) -> dict[str, Any]:
+        self._validate_charge_generation_request(payload, confirm=True)
+        result = self.generate_charges_for_model(
+            payload, organization_id=organization_id, actor_user=actor_user, actor=actor,
+            expected_preview=payload["preview_token"],
+        )
+        return self._charge_generation_view(result["batch"], result["charges"])
+
+    @staticmethod
+    def _validate_charge_generation_request(payload: dict, *, confirm: bool) -> None:
+        fields = {"billing_model_id", "period_label", "due_date", "lesson_count"}
+        if confirm:
+            fields.add("preview_token")
+        if not isinstance(payload, dict) or payload.keys() != fields:
+            raise ValueError("Podaj model, okres, termin, liczbę zajęć i podgląd przy zatwierdzaniu.")
+        if (
+            type(payload["billing_model_id"]) is not int or not 0 < payload["billing_model_id"] < 2**63
+            or type(payload["lesson_count"]) is not int or not 1 <= payload["lesson_count"] <= 366
+            or not isinstance(payload["period_label"], str) or len(payload["period_label"].strip()) > 100
+            or not isinstance(payload["due_date"], str) or len(payload["due_date"]) != 10
+        ):
+            raise ValueError("Sprawdź model, nazwę okresu, termin i liczbę zajęć (1–366).")
+        if confirm and (
+            not isinstance(payload["preview_token"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", payload["preview_token"])
+        ):
+            raise ValueError("Najpierw przygotuj aktualny podgląd.")
+
     def generate_charges_for_model(
         self,
         payload: dict[str, Any],
@@ -1187,10 +1300,20 @@ class BillingService:
         actor_user: dict[str, Any],
         actor: str,
         organization_id: int | None,
+        expected_preview: str | None = None,
     ) -> dict[str, Any]:
         if organization_id is None:
             raise ValueError("Wybierz organizacje przed generowaniem naleznosci.")
+        with billing_organization_write(organization_id):
+            return self._generate_charges(
+                payload, organization_id=organization_id, actor_user=actor_user, actor=actor,
+                expected_preview=expected_preview,
+            )
 
+    def _generate_charges(
+        self, payload: dict[str, Any], *, organization_id: int, preview: bool = False,
+        actor_user: dict[str, Any] | None = None, actor: str = "", expected_preview: str | None = None,
+    ) -> dict[str, Any]:
         organization = self.organization_repository.get_by_id(organization_id)
         if not organization or not organization.get("is_active"):
             raise ValueError("Wybrana organizacja nie istnieje albo jest nieaktywna.")
@@ -1221,7 +1344,7 @@ class BillingService:
             period_label=period_label,
         )
         if existing_batch:
-            raise ValueError("Dla tego modelu i okresu naleznosci zostaly juz wygenerowane.")
+            raise BillingChargePreviewChanged("Dla tego modelu i okresu naliczenia już istnieją.")
 
         unit_rate_amount = self._resolve_charge_unit_rate(model)
         intro_free_lessons_count = int(model.get("intro_free_lessons_count") or 0)
@@ -1372,6 +1495,21 @@ class BillingService:
             if payer_state:
                 payer_state_updates[payer_id] = payer_state
 
+        if preview or expected_preview is not None:
+            names = {int(row["billing_student_id"]): row["full_name"] for row in students}
+            batch = {"period_label": period_label, "due_date": due_date, "lesson_count": lesson_count}
+            rows = [{**row, "student_full_name": names[row["billing_student_id"]]} for row in charge_drafts]
+            encoded = json.dumps(
+                [organization_id, billing_model_id, batch, rows, student_state_updates, payer_state_updates],
+                sort_keys=True, ensure_ascii=False, default=str,
+            )
+            token = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if preview:
+                return {**self._charge_generation_view(batch, rows), "preview_token": token}
+            if token != expected_preview:
+                raise BillingChargePreviewChanged("Dane naliczeń zmieniły się. Przygotuj nowy podgląd.")
+
+        assert actor_user is not None
         batch_id = self.billing_repository.create_charge_batch(
             {
                 "organization_id": organization_id,
@@ -2061,6 +2199,8 @@ class BillingService:
             parsed = float(normalized)
         except ValueError as error:
             raise ValueError("Kwota modelu rozliczen musi byc liczba.") from error
+        if not math.isfinite(parsed):
+            raise ValueError("Kwota modelu rozliczen musi byc skonczona.")
         if parsed < 0:
             raise ValueError("Kwota modelu rozliczen nie moze byc ujemna.")
         return round(parsed, 2)

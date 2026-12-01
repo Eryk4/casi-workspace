@@ -13,6 +13,7 @@ from app.config import (
     SESSION_DURATION_HOURS,
     SESSION_MAX_ACTIVE_DEVICES_PER_ACCOUNT,
 )
+from app.db import organization_identity_write
 from app.domain.constants import (
     GUEST_ROLE,
     KNOWLEDGE_ASSISTANT_USE_CAPABILITY,
@@ -24,6 +25,7 @@ from app.domain.constants import (
     KNOWLEDGE_UPLOAD_CAPABILITY,
     KNOWLEDGE_UPLOAD_DEFAULT_ROLES,
     OPERATOR_ROLE,
+    ORGANIZATION_ADMIN_ROLE,
     SYSTEM_OWNER_ROLE,
     USER_MANAGEMENT_ROLES,
     USER_ROLES,
@@ -38,6 +40,11 @@ from app.services.organization_service import (
     OrganizationError,
     OrganizationPermissionError,
     OrganizationService,
+)
+from app.services.organization_ownership_service import (
+    OrganizationOwnershipService,
+    OwnershipForbidden,
+    protect_owner_account,
 )
 from app.utils import now_iso
 
@@ -67,6 +74,38 @@ class AuthService:
         self.event_repository = event_repository
         self.organization_repository = organization_repository
         self.organization_service = organization_service
+        self.organization_ownership = OrganizationOwnershipService(user_repository, event_repository)
+
+    def _refresh_identity_actor(self, actor_user: dict | None) -> dict | None:
+        if actor_user is None:
+            return None
+        actor = self.user_repository.get_by_id(int(actor_user["user_id"]))
+        if not actor or not actor["is_active"]:
+            raise PermissionError("Wymagane aktywne konto.")
+        return {
+            **actor, "is_global_admin": self._is_system_owner(actor["role"], actor.get("organization_id")),
+        }
+
+    def provision_organization(self, payload: dict, *, actor_user: dict, actor_login: str) -> dict:
+        with organization_identity_write():
+            actor = self._refresh_identity_actor(actor_user)
+            if actor is None or not actor["is_global_admin"]:
+                raise PermissionError("Tylko właściciel systemu może tworzyć organizacje.")
+            first = payload.get("initial_admin") if isinstance(payload, dict) else None
+            if (
+                not isinstance(first, dict) or set(first) - {"login", "display_name", "password"}
+                or not all(isinstance(value, str) for value in first.values())
+                or not first.get("password", "").strip()
+            ):
+                raise AuthError("Podaj login i hasło pierwszego administratora w polu initial_admin.")
+            organization = self.organization_service.create_organization(payload, actor, actor_login)
+            org_id = organization["organization_id"]
+            owner = self.create_user(
+                {**first, "organization_id": org_id, "role": ORGANIZATION_ADMIN_ROLE, "is_active": True},
+                actor_login=actor_login, actor_user_id=actor["user_id"], actor_user=actor,
+            )
+            self.organization_ownership.change(org_id, actor, "assign", {"recipient_user_id": owner["user_id"]})
+            return {**organization, "owner_user_id": owner["user_id"]}
 
     def ensure_default_admin(self) -> dict[str, Any] | None:
         if self.user_repository.count_all() > 0:
@@ -142,6 +181,13 @@ class AuthService:
         actor_login: str,
         actor_user_id: int | None,
         actor_user: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with organization_identity_write():
+            return self._create_user(payload, actor_login, actor_user_id, self._refresh_identity_actor(actor_user))
+
+    def _create_user(
+        self, payload: dict[str, Any], actor_login: str, actor_user_id: int | None,
+        actor_user: dict[str, Any] | None,
     ) -> dict[str, Any]:
         login = (payload.get("login") or "").strip()
         password = str(payload.get("password") or "").strip()
@@ -260,6 +306,12 @@ class AuthService:
         actor_login: str,
         actor_user: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        with organization_identity_write():
+            return self._update_user(user_id, payload, actor_login, self._refresh_identity_actor(actor_user))
+
+    def _update_user(
+        self, user_id: int, payload: dict[str, Any], actor_login: str, actor_user: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         current = self.user_repository.get_by_id(user_id)
         if not current:
             raise AuthError("Nie znaleziono uzytkownika.")
@@ -307,10 +359,20 @@ class AuthService:
             password_salt = secrets.token_hex(16)
             updates["password_salt"] = password_salt
             updates["password_hash"] = self._hash_password(str(payload["password"]).strip(), password_salt)
-            self.session_repository.delete_for_user(user_id)
 
         next_role = updates.get("role", current["role"])
         next_organization_id = updates.get("organization_id", current.get("organization_id"))
+        try:
+            protect_owner_account(
+                user_id, actor=actor_user, next_role=next_role,
+                next_organization_id=(
+                    None if "organization_id" in payload and payload["organization_id"] in (None, "")
+                    else next_organization_id
+                ),
+                active=bool(updates.get("is_active", current["is_active"])),
+            )
+        except OwnershipForbidden as error:
+            raise PermissionError(str(error)) from error
         self._validate_role_assignment(
             role=next_role,
             organization_id=next_organization_id,
@@ -329,9 +391,16 @@ class AuthService:
         )
         updates["can_upload_knowledge"] = 1 if self._capabilities_allow_upload(capabilities) else 0
 
+        if "password_hash" in updates:
+            self.session_repository.delete_for_user(user_id)
         self.user_repository.update(user_id, updates)
         self.user_repository.sync_primary_membership(user_id)
         self.user_repository.replace_capabilities(user_id, list(capabilities))
+        if (
+            "password_hash" in updates or "telegram_user_id" in updates
+            or next_organization_id != current.get("organization_id") or updates.get("is_active") == 0
+        ):
+            self.organization_ownership.invalidate_pending_recipient(user_id)
         refreshed = self.user_repository.get_by_id(user_id)
         assert refreshed is not None
 

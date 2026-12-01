@@ -460,7 +460,8 @@ class OrganizationRepository:
             {
                 "name": self.DEFAULT_ORGANIZATION_NAME,
                 "slug": self.DEFAULT_ORGANIZATION_SLUG,
-                "is_active": 1,
+                # The bootstrap does not have a company administrator to designate.
+                "is_active": 0,
             }
         )
         created = self.get_by_id(organization_id)

@@ -376,7 +376,7 @@ const recentPaymentColumns: Array<TableColumn<BillingRecentPaymentRow>> = [
 ];
 
 export function BillingLedgerOverview({ title, eyebrow, description }: BillingLedgerOverviewProps) {
-  const { selectedOrganizationId, selectedOrganization, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, selectedOrganization, status: organizationStatus, billingReadOnly } = useActiveOrganization();
   const [snapshot, setSnapshot] = useState<BillingCenterSnapshot | null>(null);
   const [status, setStatus] = useState<BillingStatus>("idle");
   const [errorState, setErrorState] = useState<BillingErrorState | null>(null);
@@ -406,9 +406,9 @@ export function BillingLedgerOverview({ title, eyebrow, description }: BillingLe
         api.billingPayers(query),
         api.billingStudents(query),
         api.billingCharges(withActiveOrganizationQuery(selectedOrganizationId, { limit: 100 })),
-        api.invoices(query),
-        api.contractors(query),
-        api.workItems(openWorkItemsQuery),
+        billingReadOnly ? [] : api.invoices(query),
+        billingReadOnly ? [] : api.contractors(query),
+        billingReadOnly ? [] : api.workItems(openWorkItemsQuery),
       ]);
 
       setSnapshot({
@@ -427,7 +427,7 @@ export function BillingLedgerOverview({ title, eyebrow, description }: BillingLe
       setSnapshot(null);
       setStatus(nextErrorState.status);
     }
-  }, [organizationStatus, selectedOrganizationId]);
+  }, [billingReadOnly, organizationStatus, selectedOrganizationId]);
 
   useEffect(() => {
     void loadBillingCenter();

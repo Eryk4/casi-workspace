@@ -371,7 +371,7 @@ class AutomationRuleDefinitionHttpTests(HttpServerTestCase):
     def test_catalog_permissions_global_read_only_and_private(self) -> None:
         before = self._domain_snapshot()
         expected = get_automation_rule_catalog()
-        self.assertEqual(len(MIGRATION_MANIFEST), 78)
+        self.assertEqual(len(MIGRATION_MANIFEST), 79)
         for role in USER_ROLES:
             with self.subTest(role=role):
                 with patch.object(self.services["automation_service"], "list_rules") as list_rules:

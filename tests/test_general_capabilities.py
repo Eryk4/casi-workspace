@@ -8,6 +8,8 @@ from app.db import get_connection
 from app.domain.constants import (
     AUTOMATION_MANAGE_CAPABILITY,
     AUTOMATION_READ_CAPABILITY,
+    BILLING_GENERATE_CAPABILITY,
+    BILLING_MANAGE_MODELS_CAPABILITY,
     BILLING_READ_CAPABILITY,
     KNOWLEDGE_MANAGE_CAPABILITY,
     KNOWLEDGE_READ_CAPABILITY,
@@ -24,17 +26,21 @@ EXPECTED_MODULE_CAPABILITIES = {
     "system_owner": {
         WORK_ITEMS_READ_CAPABILITY,
         BILLING_READ_CAPABILITY,
+        BILLING_GENERATE_CAPABILITY,
+        BILLING_MANAGE_MODELS_CAPABILITY,
         AUTOMATION_READ_CAPABILITY,
         AUTOMATION_MANAGE_CAPABILITY,
     },
     "organization_admin": {
         WORK_ITEMS_READ_CAPABILITY,
         BILLING_READ_CAPABILITY,
+        BILLING_GENERATE_CAPABILITY,
+        BILLING_MANAGE_MODELS_CAPABILITY,
         AUTOMATION_READ_CAPABILITY,
         AUTOMATION_MANAGE_CAPABILITY,
     },
     "coordinator": {WORK_ITEMS_READ_CAPABILITY, AUTOMATION_READ_CAPABILITY},
-    "operator": {WORK_ITEMS_READ_CAPABILITY},
+    "operator": {WORK_ITEMS_READ_CAPABILITY, BILLING_GENERATE_CAPABILITY},
     "guest": set(),
 }
 
@@ -201,8 +207,8 @@ class GeneralCapabilitiesTests(HttpServerTestCase):
             f"/api/billing/next-step-attention?organization_id={other_id}",
             headers={"Cookie": cookie},
         )
-        self.assertEqual(response.status, 200, payload.decode())
-        self.assertEqual(json.loads(payload)["organization_id"], self.organization_id)
+        self.assertEqual(response.status, 403, payload.decode())
+        self.assertNotIn("organization_id", json.loads(payload))
         response, payload = self._request(
             "GET",
             f"/api/automations/operations?organization_id={other_id}",

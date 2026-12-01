@@ -7,7 +7,7 @@ import unittest
 
 from app.api.http_server import create_server
 from app.bootstrap import build_services
-from app.db import reset_database
+from app.db import get_connection, reset_database
 
 
 class BillingModelsServiceTests(unittest.TestCase):
@@ -121,6 +121,14 @@ class BillingModelsHttpTests(unittest.TestCase):
             actor_user_id=self.admin["user_id"],
             actor_user=self.admin,
         )
+        self.services["auth_service"].create_user(
+            {
+                "login": "org-model-admin", "display_name": "Admin Model", "password": "1234",
+                "role": "organization_admin", "is_active": 1,
+                "organization_id": self.organization["organization_id"],
+            },
+            actor_login="admin", actor_user_id=self.admin["user_id"], actor_user=self.admin,
+        )
         self.server = create_server("127.0.0.1", 0, self.services)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -139,42 +147,61 @@ class BillingModelsHttpTests(unittest.TestCase):
         connection.close()
         return response, payload
 
-    def test_operator_can_create_and_list_models_via_api(self) -> None:
-        headers = {"Content-Type": "application/json"}
+    def _headers(self, login: str) -> dict[str, str]:
         response, payload = self._request(
             "POST",
             "/api/session/login",
-            body=json.dumps({"login": "ola-model", "password": "1234"}),
-            headers=headers,
+            body=json.dumps({"login": login, "password": "1234"}),
+            headers={"Content-Type": "application/json"},
         )
-        self.assertEqual(response.status, 200)
+        self.assertEqual(response.status, 200, payload)
         cookie = response.getheader("Set-Cookie")
         self.assertTrue(cookie)
+        return {"Cookie": cookie, "Content-Type": "application/json"}
 
+    @staticmethod
+    def _snapshot():
+        with get_connection() as connection:
+            return {
+                table: [tuple(row) for row in connection.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()]
+                for table in ("billing_models", "event_logs")
+            }
+
+    def test_administrator_creates_and_edits_models_operator_is_denied_without_writes(self) -> None:
+        admin = self._headers("org-model-admin")
+        operator = self._headers("ola-model")
+        definition = {
+            "name": "26/27 Piatek", "school_year": "2026/2027", "lesson_day": "piatek",
+            "settlement_mode": "semester", "monthly_rate_amount": 57, "semester_rate_amount": 54,
+        }
         response, payload = self._request(
-            "POST",
-            "/api/billing/models",
-            body=json.dumps(
-                {
-                    "name": "26/27 Piatek",
-                    "school_year": "2026/2027",
-                    "lesson_day": "piatek",
-                    "settlement_mode": "semester",
-                    "monthly_rate_amount": 57,
-                    "semester_rate_amount": 54,
-                }
-            ),
-            headers={"Cookie": cookie, "Content-Type": "application/json"},
+            "POST", "/api/billing/models", body=json.dumps(definition), headers=admin,
         )
-        self.assertEqual(response.status, 201)
-        model = json.loads(payload.decode("utf-8"))
-        self.assertEqual(model["lesson_day"], "piatek")
+        self.assertEqual(response.status, 201, payload)
+        model = json.loads(payload)
+        path = f"/api/billing/models/{model['billing_model_id']}"
 
-        response, payload = self._request("GET", "/api/billing/models", headers={"Cookie": cookie})
-        self.assertEqual(response.status, 200)
-        models = json.loads(payload.decode("utf-8"))
-        self.assertEqual(len(models), 1)
-        self.assertEqual(models[0]["name"], "26/27 Piatek")
+        before = self._snapshot()
+        for method, target, data in (
+            ("POST", "/api/billing/models", {**definition, "name": "Niedozwolony model"}),
+            ("PATCH", path, {"semester_rate_amount": 1}),
+            ("GET", "/api/billing/models", None),
+        ):
+            with self.subTest(method=method):
+                denied, _ = self._request(method, target, body=json.dumps(data) if data else None, headers=operator)
+                self.assertEqual(denied.status, 403)
+                self.assertEqual(self._snapshot(), before)
+
+        response, payload = self._request("PATCH", path, body='{"semester_rate_amount":65}', headers=admin)
+        self.assertEqual(response.status, 200, payload)
+        updated = json.loads(payload)
+        self.assertEqual(updated["semester_rate_amount"], 65)
+        self.assertEqual(updated["lesson_day"], "piatek")
+        response, payload = self._request("GET", "/api/billing/models", headers=admin)
+        self.assertEqual(response.status, 200, payload)
+        self.assertEqual(json.loads(payload), [updated])
+        self.assertTrue(any(row["event_type"] == "billing_model_updated" for row in
+                            self.services["event_repository"].list_logs(organization_id=self.organization["organization_id"])))
 
 
 if __name__ == "__main__":

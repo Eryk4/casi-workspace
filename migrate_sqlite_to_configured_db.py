@@ -350,6 +350,20 @@ def _relation_issues(connection: sqlite3.Connection) -> list[dict[str, Any]]:
 
     domain_checks = (
         (
+            "organization_owner_membership_mismatch",
+            """
+            SELECT o.organization_id AS row_id
+            FROM organization_ownership o
+            WHERE NOT EXISTS (
+                SELECT 1 FROM users u JOIN organization_memberships m ON m.user_id = u.user_id
+                WHERE u.user_id = o.owner_user_id AND u.organization_id = o.organization_id
+                  AND u.is_active = 1 AND u.role = 'organization_admin'
+                  AND m.organization_id = o.organization_id AND m.is_primary = 1
+                  AND m.membership_status = 'active' AND m.role = u.role
+            )
+            """,
+        ),
+        (
             "invoice_ksef_override_mismatch",
             """
             SELECT override.invoice_ksef_field_override_id AS row_id
@@ -440,6 +454,7 @@ def _relation_issues(connection: sqlite3.Connection) -> list[dict[str, Any]]:
                 "internal_notification_state_events",
                 "internal_notification_schedules",
                 "internal_notification_schedule_runs",
+                "organization_ownership",
             )
             if token in query
         }

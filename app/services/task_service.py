@@ -87,6 +87,7 @@ class TaskService:
             repository_filters,
             organization_id=organization_id,
             viewer_user_id=viewer_user_id,
+            **({"allow_membership": True} if viewer_user and viewer_user.get("_workspace_membership_read") else {}),
         )
         decorated = [self._decorate_task(task, viewer_user_id=viewer_user_id) for task in tasks]
         if focus_view:
@@ -229,6 +230,7 @@ class TaskService:
             task_id,
             organization_id=organization_id,
             viewer_user_id=viewer_user_id,
+            **({"allow_membership": True} if viewer_user and viewer_user.get("_workspace_membership_read") else {}),
         )
         if not task:
             return None

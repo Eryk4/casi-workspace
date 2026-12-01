@@ -200,7 +200,7 @@ class AutomationRecentActivityRepositoryIntegrationTests(unittest.TestCase):
                 )
             connection.commit()
             before = harness._table_hashes()
-            self.assertEqual(len(before), 78)
+            self.assertEqual(len(before), 79)
 
             adapters = (
                 InternalNotificationSchedulerOperationsAdapter(InternalNotificationScheduleRepository()),

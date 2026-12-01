@@ -11,6 +11,7 @@ from app.bootstrap import build_services
 from app.config import KNOWLEDGE_DIR
 from app.db import reset_database
 from app.demo_seed import seed_demo_data
+from tests import activate_legacy_default_fixture
 
 
 class HttpServerTestCase(unittest.TestCase):
@@ -20,6 +21,7 @@ class HttpServerTestCase(unittest.TestCase):
         KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
         self.services = build_services()
         self.services["auth_service"].ensure_default_admin()
+        activate_legacy_default_fixture(self.services)
         seed_demo_data(self.services["invoice_service"], self.services["invoice_repository"])
         self.server = create_server("127.0.0.1", 0, self.services)
         self.port = self.server.server_address[1]

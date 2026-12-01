@@ -238,7 +238,7 @@ function PayerNextStepList({
 }
 
 export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
-  const { selectedOrganizationId, selectedOrganization, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, selectedOrganization, status: organizationStatus, billingReadOnly } = useActiveOrganization();
   const [snapshot, setSnapshot] = useState<BillingCenterSnapshot | null>(null);
   const [status, setStatus] = useState<BillingStatus>("idle");
   const [errorState, setErrorState] = useState<BillingErrorState | null>(null);
@@ -310,9 +310,9 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
         api.billingPayerNotes(payerId, withActiveOrganizationQuery(selectedOrganizationId, { limit: 100 })),
         api.billingContactEvents(withActiveOrganizationQuery(selectedOrganizationId, { payer_id: payerId, limit: 50 })),
         api.billingNextStepEvents(withActiveOrganizationQuery(selectedOrganizationId, { target_type: "payer", target_id: payerId, limit: 100 })),
-        api.invoices(query),
-        api.contractors(query),
-        api.workItems(withActiveOrganizationQuery(selectedOrganizationId, { limit: 100, only_open: 1 })),
+        billingReadOnly ? [] : api.invoices(query),
+        billingReadOnly ? [] : api.contractors(query),
+        billingReadOnly ? [] : api.workItems(withActiveOrganizationQuery(selectedOrganizationId, { limit: 100, only_open: 1 })),
       ]);
 
       setSnapshot({
@@ -334,7 +334,7 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
       setErrorState(nextErrorState);
       setStatus(nextErrorState.status);
     }
-  }, [organizationStatus, payerId, selectedOrganizationId]);
+  }, [billingReadOnly, organizationStatus, payerId, selectedOrganizationId]);
 
   useEffect(() => {
     void loadPayer();
@@ -684,7 +684,7 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
                 title="Następny krok"
               >
                 <p className="module-note">{BILLING_NEXT_STEP_HELP_TEXT}</p>
-                <form className="invoice-comment-form" onSubmit={handleNextStepSubmit}>
+                {!billingReadOnly ? <form className="invoice-comment-form" onSubmit={handleNextStepSubmit}>
                   <div className="module-grid module-grid--two">
                     <label className="invoice-comment-form__label" htmlFor="billing-payer-next-step-type">
                       Typ kroku
@@ -773,10 +773,10 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
                   <Button disabled={nextStepSubmitting || !nextStepTitle.trim()} size="sm" type="submit">
                     {nextStepSubmitting ? "Zapisywanie..." : "Zapisz krok"}
                   </Button>
-                </form>
+                </form> : null}
                 <PayerNextStepList
                   completingId={completingNextStepId}
-                  onComplete={handleNextStepComplete}
+                    onComplete={billingReadOnly ? undefined : handleNextStepComplete}
                   onSnoozeCancel={cancelNextStepSnooze}
                   onSnoozeDateChange={(value) => {
                     setSnoozeNextStepDate(value);
@@ -816,7 +816,7 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
                 <div className="billing-inline-links">
                   <Link className="module-link" href={BILLING_CONTACT_CENTER_ROUTE}>Zobacz wszystkie kontakty rozliczeniowe</Link>
                 </div>
-                <form className="invoice-comment-form" onSubmit={handleContactSubmit}>
+                {!billingReadOnly ? <form className="invoice-comment-form" onSubmit={handleContactSubmit}>
                   <div className="module-grid module-grid--two">
                     <label className="invoice-comment-form__label" htmlFor="billing-contact-channel">
                       Kanał kontaktu
@@ -938,7 +938,7 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
                   <Button disabled={contactSubmitting || (!contactMessageText.trim() && !contactNoteText.trim())} size="sm" type="submit">
                     {contactSubmitting ? "Zapisywanie..." : "Zapisz kontakt"}
                   </Button>
-                </form>
+                </form> : null}
 
                 <div className="module-readiness" aria-label="Historia kontaktu rozliczeniowego">
                   {detail.contactEventRows.length ? (
@@ -970,7 +970,7 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
                 description="Notatka rozliczeniowa zapisuje kontekst rozmowy lub ustalenia. Nie zmienia salda, naliczeń ani przypisań wpłat."
                 title="Notatki rozliczeniowe"
               >
-                <form className="invoice-comment-form" onSubmit={handleNoteSubmit}>
+                {!billingReadOnly ? <form className="invoice-comment-form" onSubmit={handleNoteSubmit}>
                   <label className="invoice-comment-form__label" htmlFor="billing-payer-note-text">
                     Treść notatki
                   </label>
@@ -1010,7 +1010,7 @@ export function BillingPayerDetailPage({ payerId }: { payerId: number }) {
                   <Button disabled={noteSubmitting || !noteText.trim()} size="sm" type="submit">
                     {noteSubmitting ? "Dodawanie..." : "Dodaj notatkę"}
                   </Button>
-                </form>
+                </form> : null}
 
                 <div className="module-readiness" aria-label="Notatki rozliczeniowe płatnika">
                   {detail.noteRows.length ? (

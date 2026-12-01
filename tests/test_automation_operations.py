@@ -84,7 +84,7 @@ class AutomationOperationsTests(unittest.TestCase):
 
     def _all_table_snapshot(self) -> dict[str, tuple[int, str]]:
         tables = [spec.source_table for spec in MIGRATION_MANIFEST]
-        self.assertEqual(len(tables), 78)
+        self.assertEqual(len(tables), 79)
         with get_connection() as connection:
             snapshot = {}
             for table in tables:
@@ -816,7 +816,7 @@ class AutomationOperationsTests(unittest.TestCase):
             }
         manifest_tables = {spec.source_table for spec in MIGRATION_MANIFEST}
         self.assertEqual(actual_tables, manifest_tables)
-        self.assertEqual((len(MIGRATION_MANIFEST), len(MIGRATED_TABLES), len(EXCLUDED_TABLES), len(actual_tables - manifest_tables)), (78, 73, 5, 0))
+        self.assertEqual((len(MIGRATION_MANIFEST), len(MIGRATED_TABLES), len(EXCLUDED_TABLES), len(actual_tables - manifest_tables)), (79, 74, 5, 0))
 
 
 if __name__ == "__main__":

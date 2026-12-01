@@ -20,9 +20,11 @@ type ActiveOrganizationContextValue = {
   error: OrganizationContextError | null;
   selectOrganization: (organizationId: OrganizationId | null) => void;
   capabilities: string[];
+  billingReadOnly?: boolean;
+  workspaceReadOnly?: boolean;
 };
 
-const ActiveOrganizationContext = createContext<ActiveOrganizationContextValue | null>(null);
+export const ActiveOrganizationContext = createContext<ActiveOrganizationContextValue | null>(null);
 
 type ActiveOrganizationProviderProps = {
   children: ReactNode;

@@ -190,7 +190,7 @@ class AutomationIdempotencyMigrationTests(unittest.TestCase):
             connection.close()
 
     def test_manifest_and_postgresql_schema_remain_provider_neutral(self) -> None:
-        self.assertEqual((len(MIGRATION_MANIFEST), len(MIGRATED_TABLES), len(EXCLUDED_TABLES)), (78, 73, 5))
+        self.assertEqual((len(MIGRATION_MANIFEST), len(MIGRATED_TABLES), len(EXCLUDED_TABLES)), (79, 74, 5))
         self.assertIn("processing_claim_token TEXT", db_module.POSTGRES_SCHEMA)
         self.assertIn("processing_lease_until TEXT", db_module.POSTGRES_SCHEMA)
         self.assertIn("idx_automation_executions_rule_event_unique", db_module.POSTGRES_SCHEMA)

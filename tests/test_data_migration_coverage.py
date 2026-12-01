@@ -93,8 +93,8 @@ class DataMigrationCoverageTests(unittest.TestCase):
                     )
                 }
         self.assertEqual(actual, set(MANIFEST_BY_TABLE))
-        self.assertEqual(len(actual), 78)
-        self.assertEqual(len(MIGRATED_TABLES), 73)
+        self.assertEqual(len(actual), 79)
+        self.assertEqual(len(MIGRATED_TABLES), 74)
         self.assertEqual(len(EXCLUDED_TABLES), 5)
         self.assertEqual(
             {spec.source_table for spec in EXCLUDED_TABLES},
@@ -159,7 +159,7 @@ class DataMigrationCoverageTests(unittest.TestCase):
         self.assertEqual(report["status"], "pass")
         self.assertEqual(report["quick_check"], "ok")
         self.assertTrue(report["read_only"])
-        self.assertEqual(len(report["tables"]), 73)
+        self.assertEqual(len(report["tables"]), 74)
         self.assertEqual(before, after)
 
     def test_explicit_legacy_source_shape_is_supported_without_general_relaxation(self) -> None:

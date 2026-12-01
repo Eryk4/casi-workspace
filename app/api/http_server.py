@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 from email.parser import BytesParser
 from email.policy import default
 from http import HTTPStatus
@@ -9,7 +10,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from app.config import (
     APP_RELEASE_ID,
@@ -31,6 +32,8 @@ from app.demo_seed import build_quick_login_presets
 from app.domain.constants import (
     AUTOMATION_MANAGE_CAPABILITY,
     AUTOMATION_READ_CAPABILITY,
+    BILLING_GENERATE_CAPABILITY,
+    BILLING_MANAGE_MODELS_CAPABILITY,
     BILLING_READ_CAPABILITY,
     CALENDAR_KIND_LABELS,
     CALENDAR_KINDS,
@@ -54,6 +57,7 @@ from app.domain.constants import (
     ORGANIZATION_SETTINGS_ROLES,
     OWNER_CALENDAR_KINDS,
     SOURCES,
+    SYSTEM_OWNER_ROLE,
     TASK_ASSIGNMENT_ROLES,
     APPROVAL_ENTITY_TYPES,
     APPROVAL_STATUSES,
@@ -77,8 +81,11 @@ from app.domain.constants import (
     WORK_ITEMS_READ_CAPABILITY,
     WRITE_ROLES,
     READ_ROLES,
+    effective_capabilities_for_role,
+    default_capabilities_for_role,
 )
 from app.services.auth_service import AuthError, PermissionError
+from app.services.billing_service import BillingChargePreviewChanged
 from app.services.automation_operations_service import AutomationOperationNotFoundError
 from app.services.automation_rule_definition import (
     AutomationRuleValidationError,
@@ -88,9 +95,24 @@ from app.services.automation_service import AutomationRuleBusyError
 from app.services.knowledge_service import KnowledgeError
 from app.services.internal_notification_service import InternalNotificationNotFoundError
 from app.services.organization_service import OrganizationError, OrganizationPermissionError
+from app.services.organization_ownership_service import (
+    OwnershipConflict, OwnershipError, OwnershipForbidden, OwnershipNotFound,
+)
 from app.services.system_settings_service import SystemSettingsError
 from app.services.storage_service import StorageError, StorageNotFoundError
 from app.utils import now_iso
+
+
+_WORKSPACE_READ_PATHS = re.compile(
+    r"/api/(?:invoices(?:/verification-inbox|/[0-9]+(?:/preview)?)?"
+    r"|work-items(?:/[0-9]+)?|tasks(?:/focus|/[0-9]+)?"
+    r"|knowledge/documents(?:/[0-9]+(?:/(?:preview-file|download))?)?)/?"
+)
+_WORKSPACE_RESOURCE_PATHS = ("/api/invoices", "/api/work-items", "/api/tasks", "/api/knowledge")
+_SECONDARY_READ_CAPABILITIES = {
+    BILLING_READ_CAPABILITY, BILLING_GENERATE_CAPABILITY, BILLING_MANAGE_MODELS_CAPABILITY,
+    WORK_ITEMS_READ_CAPABILITY, KNOWLEDGE_READ_CAPABILITY, KNOWLEDGE_DOWNLOAD_CAPABILITY,
+}
 
 
 def create_server(host: str, port: int, services: dict[str, object]) -> ThreadingHTTPServer:
@@ -233,6 +255,73 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
 
             if path == "/health":
                 return self._send_json({"ok": True})
+
+            if path == "/api/workspace/organizations":
+                user = self._require_user(READ_ROLES)
+                if user:
+                    return self._send_json(self._workspace_organizations(user))
+                return
+
+            if path == "/api/billing/workspace":
+                user = self._require_user(READ_ROLES)
+                if user:
+                    return self._send_json(self._billing_workspace_options(user), extra_headers=[("Cache-Control", "no-store")])
+                return
+
+            if path == "/api/billing/models":
+                user = self._require_billing_workspace_user(BILLING_MANAGE_MODELS_CAPABILITY)
+                if user:
+                    return self._send_json(
+                        self.billing_service.list_models(organization_id=user["organization_id"]),
+                        extra_headers=[("Cache-Control", "no-store")],
+                    )
+                return
+
+            ownership_path = self._organization_ownership_path(path)
+            if ownership_path and ownership_path[1] is None:
+                organization_id, _ = ownership_path
+                return self._handle_organization_ownership(organization_id)
+
+            if path in {
+                "/api/billing/charge-generation/models",
+                "/api/billing/charge-generation/periods",
+                "/api/billing/charge-generation/result",
+            }:
+                user = self._require_billing_workspace_user(BILLING_GENERATE_CAPABILITY)
+                if not user:
+                    return
+                organization_id = user["organization_id"]
+                private_headers = [("Cache-Control", "no-store")]
+                if path.endswith("/models"):
+                    return self._send_json(
+                        self.billing_service.list_charge_generation_models(organization_id), extra_headers=private_headers,
+                    )
+                model_id = self._parse_optional_int(self._query_one(query, "billing_model_id"))
+                if not model_id or model_id > 2**63 - 1:
+                    return self._send_json({"error": "Wybierz model rozliczeń."}, status=400)
+                if path.endswith("/periods"):
+                    try:
+                        periods = self.billing_service.list_charge_generation_periods(organization_id, model_id)
+                    except ValueError:
+                        return self._not_found()
+                    return self._send_json(periods, extra_headers=private_headers)
+                period = self._query_one(query, "period_label").strip()
+                if not period or len(period) > 100:
+                    return self._send_json({"error": "Wybierz okres rozliczeniowy."}, status=400)
+                result = self.billing_service.get_charge_generation_result(organization_id, model_id, period)
+                return self._send_json(result, extra_headers=private_headers) if result is not None else self._not_found()
+
+            if path.startswith("/api/billing/"):
+                scoped_user = self._require_billing_workspace_user(BILLING_READ_CAPABILITY)
+                if not scoped_user:
+                    return
+                self._cached_user = scoped_user
+
+            if _WORKSPACE_READ_PATHS.fullmatch(path):
+                if not self._apply_workspace_read():
+                    return
+            elif self._is_workspace_resource_path(path) and not self._allow_primary_workspace_scope():
+                return
 
             if path.startswith("/api/calendar-feeds/") and path.endswith(".ics"):
                 sync_token = path.removeprefix("/api/calendar-feeds/").removesuffix(".ics").strip()
@@ -1163,6 +1252,8 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                         return self._send_json({"error": str(error)}, status=404)
                     if str(detail.get("lifecycle_status") or "active") == "deleted":
                         return self._send_json({"error": "Nie mozna otworzyc usunietego dokumentu."}, status=410)
+                    if not detail.get("is_downloadable"):
+                        return self._send_json({"error": "Plik nie jest udostępniony do podglądu."}, status=403)
                     preview_kind = str(detail.get("file_preview_kind") or "none")
                     if preview_kind not in {"pdf", "image", "text"}:
                         return self._send_json({"error": "Tego typu pliku nie mozna pokazac inline."}, status=415)
@@ -1175,10 +1266,18 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                     content_type = detail.get("mime_type") or mimetypes.guess_type(str(detail.get("file_name") or ""))[0] or "application/octet-stream"
                     if preview_kind == "text":
                         content_type = "text/plain; charset=utf-8"
+                    if preview_kind == "image" and content_type.split(";", 1)[0].strip().lower() not in {
+                        "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif",
+                    }:
+                        return self._send_json({"error": "Tego typu obrazu nie można pokazać inline."}, status=415)
+                    if preview_kind == "pdf":
+                        content_type = "application/pdf"
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", content_type)
                     self.send_header("Content-Length", str(len(data)))
                     self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Security-Policy", "sandbox; default-src 'none'")
                     self.end_headers()
                     self.wfile.write(data)
                     return
@@ -1199,6 +1298,8 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                         return self._send_json({"error": str(error)}, status=404)
                     if str(detail.get("lifecycle_status") or "active") == "deleted":
                         return self._send_json({"error": "Nie mozna pobrac usunietego dokumentu."}, status=410)
+                    if not detail.get("is_downloadable"):
+                        return self._send_json({"error": "Plik nie jest udostępniony do pobrania."}, status=403)
                     try:
                         data = self.storage_service.read_binary("knowledge", str(detail["file_storage_key"]))
                     except StorageNotFoundError:
@@ -1211,10 +1312,16 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                         actor_user=user,
                         actor=self._actor_label(user),
                     )
-                    content_type = mimetypes.guess_type(str(detail.get("file_name") or ""))[0] or "application/octet-stream"
+                    file_name = str(detail.get("file_name") or "dokument").replace("\\", "/").rsplit("/", 1)[-1]
+                    content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+                    safe_ascii_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip(".") or "dokument"
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", content_type)
-                    self.send_header("Content-Disposition", f'attachment; filename="{detail["file_name"]}"')
+                    self.send_header(
+                        "Content-Disposition", f"""attachment; filename="{safe_ascii_name}"; filename*=UTF-8''{quote(file_name, safe="")}""",
+                    )
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
@@ -1582,11 +1689,6 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                 if organization_id is ...:
                     return
                 return self._send_json(self.billing_service.list_schools(organization_id=organization_id))
-            if path == "/api/billing/models":
-                organization_id = self._resolve_data_scope(user, query)
-                if organization_id is ...:
-                    return
-                return self._send_json(self.billing_service.list_models(organization_id=organization_id))
             if path.startswith("/api/billing/payers/") and path.endswith("/notes"):
                 organization_id = self._resolve_data_scope(user, query)
                 if organization_id is ...:
@@ -1877,6 +1979,15 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
+
+            if self._is_workspace_resource_path(path) and not self._allow_primary_workspace_scope():
+                return
+
+            if path.startswith("/api/billing/") and path not in {
+                "/api/billing/models", "/api/billing/charge-generation/preview",
+                "/api/billing/charge-generation/confirm", "/api/billing/charges/generate",
+            } and not self._allow_legacy_billing_write():
+                return
 
             if self.slack_adapter.webhook_path and path == self.slack_adapter.webhook_path:
                 raw_body = self._read_body_bytes()
@@ -2715,21 +2826,31 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                     return self._send_json({"error": str(error)}, status=400)
                 return self._send_json(updated)
 
+            ownership_path = self._organization_ownership_path(path)
+            if ownership_path and ownership_path[1] is not None:
+                organization_id, action = ownership_path
+                return self._handle_organization_ownership(organization_id, action)
+
             if path == "/api/organizations":
                 user = self._require_user(ORGANIZATION_SETTINGS_ROLES)
                 if not user:
                     return
-                payload = self._read_json()
                 if not user.get("is_global_admin"):
                     return self._send_json({"error": "Tylko Wlasciciel systemu moze tworzyc organizacje."}, status=403)
                 try:
-                    created = self.organization_service.create_organization(
-                        payload,
+                    created = self.auth_service.provision_organization(
+                        self._read_json(),
                         actor_user=user,
                         actor_login=self._actor_label(user),
                     )
                 except (OrganizationError, OrganizationPermissionError) as error:
                     return self._handle_scope_error(error)
+                except PermissionError as error:
+                    return self._send_json({"error": str(error)}, status=403)
+                except (AuthError, OwnershipError) as error:
+                    return self._send_json({"error": str(error)}, status=400)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    return self._send_json({"error": "Nieprawidłowe dane JSON."}, status=400)
                 return self._send_json(created, status=201)
 
             if path == "/api/users":
@@ -3783,11 +3904,14 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                 return self._send_json(created, status=201)
 
             if path == "/api/billing/models":
-                organization_id = self._resolve_write_scope(user, query)
-                if organization_id is ...:
+                user = self._require_billing_workspace_user(BILLING_MANAGE_MODELS_CAPABILITY)
+                if not user:
                     return
-                payload = self._read_json()
+                organization_id = user["organization_id"]
                 try:
+                    payload = self._read_json()
+                    if not isinstance(payload, dict):
+                        raise ValueError("Oczekiwano danych modelu.")
                     created = self.billing_service.create_model(
                         payload,
                         actor_user=user,
@@ -3985,10 +4109,30 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                     return self._send_json({"error": str(error)}, status=400)
                 return self._send_json(created, status=201)
 
-            if path == "/api/billing/charges/generate":
-                organization_id = self._resolve_write_scope(user, query)
-                if organization_id is ...:
+            if path in {"/api/billing/charge-generation/preview", "/api/billing/charge-generation/confirm"}:
+                user = self._require_billing_workspace_user(BILLING_GENERATE_CAPABILITY)
+                if not user:
                     return
+                organization_id = user["organization_id"]
+                try:
+                    payload = self._read_json()
+                    if path.endswith("/preview"):
+                        return self._send_json(self.billing_service.preview_charge_generation(payload, organization_id=organization_id))
+                    result = self.billing_service.confirm_charge_generation(
+                        payload, organization_id=organization_id, actor_user=user, actor=self._actor_label(user),
+                    )
+                except BillingChargePreviewChanged as error:
+                    return self._send_json({"error": str(error)}, status=409)
+                except ValueError as error:
+                    return self._send_json({"error": str(error)}, status=400)
+                return self._send_json(result, status=201)
+
+            if path == "/api/billing/charges/generate":
+                # Legacy endpoint returns the full ledger-facing rows; it is not the operator workflow.
+                user = self._require_billing_workspace_user(BILLING_MANAGE_MODELS_CAPABILITY)
+                if not user:
+                    return
+                organization_id = user["organization_id"]
                 payload = self._read_json()
                 try:
                     result = self.billing_service.generate_charges_for_model(
@@ -4226,6 +4370,28 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
+
+            if self._is_workspace_resource_path(path) and not self._allow_primary_workspace_scope():
+                return
+
+            if path.startswith("/api/billing/models/"):
+                user = self._require_billing_workspace_user(BILLING_MANAGE_MODELS_CAPABILITY)
+                if not user:
+                    return
+                organization_id = user["organization_id"]
+                model_id = self._extract_id(path, "/api/billing/models/")
+                if not model_id or model_id > 2**63 - 1:
+                    return self._not_found()
+                try:
+                    payload = self._read_json()
+                    if not isinstance(payload, dict):
+                        raise ValueError("Oczekiwano danych modelu.")
+                    result = self.billing_service.update_model(
+                        model_id, payload, organization_id=organization_id, actor_user=user, actor=self._actor_label(user),
+                    )
+                except ValueError as error:
+                    return self._send_json({"error": str(error)}, status=400)
+                return self._send_json(result) if result is not None else self._not_found()
 
             if path == "/api/system/communication-settings":
                 user = self._require_user(ORGANIZATION_SETTINGS_ROLES)
@@ -4706,6 +4872,9 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
             path = parsed.path
             query = parse_qs(parsed.query)
 
+            if self._is_workspace_resource_path(path) and not self._allow_primary_workspace_scope():
+                return
+
             if path.startswith("/api/google-calendar/assignments/"):
                 user = self._require_user(USER_MANAGEMENT_ROLES)
                 if not user:
@@ -4920,9 +5089,13 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
             data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            if extra_headers:
-                for key, value in extra_headers:
-                    self.send_header(key, value)
+            for key, value in extra_headers or ():
+                self.send_header(key, value)
+            if (self.path.startswith(("/api/billing/", "/api/workspace/")) or
+                _WORKSPACE_READ_PATHS.fullmatch(urlparse(self.path).path)) and not any(
+                key.lower() == "cache-control" for key, _ in extra_headers or ()
+            ):
+                self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -5025,19 +5198,183 @@ def create_server(host: str, port: int, services: dict[str, object]) -> Threadin
                 return False
             return default
 
+        def _legacy_billing_scope_allowed(self, user: dict[str, Any], requested: int | None) -> bool:
+            if urlparse(self.path).path.startswith("/api/billing/") and not user.get("is_global_admin"):
+                if requested is not None and requested != user.get("organization_id"):
+                    self._send_json({"error": "Ten widok nie obsługuje wybranej organizacji."}, status=403)
+                    return False
+            return True
+
         def _resolve_data_scope(self, user: dict[str, Any], query: dict[str, list[str]]) -> int | None | Ellipsis:
+            requested = self._requested_organization_id(query)
+            if not self._legacy_billing_scope_allowed(user, requested):
+                return ...
             try:
-                return self.organization_service.resolve_data_scope(user, self._requested_organization_id(query))
+                return self.organization_service.resolve_data_scope(user, requested)
             except (OrganizationError, OrganizationPermissionError) as error:
                 self._handle_scope_error(error)
                 return ...
 
         def _resolve_write_scope(self, user: dict[str, Any], query: dict[str, list[str]]) -> int | None | Ellipsis:
+            requested = self._requested_organization_id(query)
+            if not self._legacy_billing_scope_allowed(user, requested):
+                return ...
             try:
-                return self.organization_service.resolve_write_scope(user, self._requested_organization_id(query))
+                return self.organization_service.resolve_write_scope(user, requested)
             except (OrganizationError, OrganizationPermissionError) as error:
                 self._handle_scope_error(error)
                 return ...
+
+        @staticmethod
+        def _organization_ownership_path(path: str) -> tuple[int, str | None] | None:
+            parts = path.split("/")
+            if (
+                len(parts) not in (5, 6) or parts[:3] != ["", "api", "organizations"]
+                or parts[4] != "ownership" or not parts[3].isascii() or not parts[3].isdigit()
+                or len(parts[3]) > 19 or not 0 < int(parts[3]) < 2**63
+            ):
+                return None
+            return int(parts[3]), parts[5] if len(parts) == 6 else None
+
+        def _handle_organization_ownership(self, organization_id: int, action: str | None = None) -> None:
+            user = self._require_user(READ_ROLES)
+            if not user:
+                return
+            service = self.auth_service.organization_ownership
+            try:
+                if action is None:
+                    result = service.status(organization_id, user)
+                else:
+                    result = service.change(organization_id, user, action, self._read_json())
+            except OwnershipNotFound:
+                return self._not_found()
+            except OwnershipForbidden as error:
+                return self._send_json({"error": str(error)}, status=403)
+            except OwnershipConflict as error:
+                return self._send_json({"error": str(error)}, status=409)
+            except (OwnershipError, json.JSONDecodeError, UnicodeDecodeError) as error:
+                return self._send_json({"error": str(error)}, status=400)
+            return self._send_json(result, extra_headers=[("Cache-Control", "no-store")])
+
+        @staticmethod
+        def _is_workspace_resource_path(path: str) -> bool:
+            return any(path == prefix or path.startswith(prefix + "/") for prefix in _WORKSPACE_RESOURCE_PATHS)
+
+        def _workspace_organizations(self, user: dict[str, Any]) -> list[dict[str, Any]]:
+            active_organizations = {
+                org["organization_id"]: org for org in self.auth_service.organization_repository.list_organizations(only_active=True)
+            }
+            if user.get("is_global_admin"):
+                return [
+                    {"id": org["organization_id"], "name": org["name"], "slug": org["slug"],
+                     "role": user["role"], "capabilities": user["capabilities"], "legacy_writes": True}
+                    for org in active_organizations.values()
+                ]
+            options = []
+            for member in user["memberships"]:
+                org = active_organizations.get(member["organization_id"])
+                role = member["role"]
+                if not org or member["membership_status"] != "active" or role not in USER_ROLES or role == SYSTEM_OWNER_ROLE:
+                    continue
+                primary = member["organization_id"] == user.get("organization_id") and role == user["role"]
+                capabilities = user["capabilities"] if primary else sorted(
+                    _SECONDARY_READ_CAPABILITIES.intersection(effective_capabilities_for_role(role, default_capabilities_for_role(role)))
+                )
+                options.append({"id": member["organization_id"], "name": org["name"], "slug": org["slug"],
+                                "role": role, "capabilities": capabilities, "legacy_writes": primary})
+            return options
+
+        def _billing_workspace_options(self, user: dict[str, Any]) -> list[dict[str, Any]]:
+            billing_capabilities = {BILLING_READ_CAPABILITY, BILLING_GENERATE_CAPABILITY, BILLING_MANAGE_MODELS_CAPABILITY}
+            return [
+                {**org, "capabilities": sorted(capabilities)}
+                for org in self._workspace_organizations(user)
+                if (capabilities := billing_capabilities.intersection(org["capabilities"]))
+            ]
+
+        def _workspace_organization_id(self, user: dict[str, Any], *, allow_global_default: bool = False) -> int | None | Ellipsis:
+            query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+            requested = query.get("organization_id", [])
+            organization_id = user.get("organization_id")
+            if requested:
+                raw = requested[0]
+                if len(requested) != 1 or not raw.isascii() or not raw.isdigit() or len(raw) > 19 or not 0 < int(raw) < 2**63:
+                    self._send_json({"error": "Nieprawidłowa organizacja."}, status=400)
+                    return None
+                organization_id = int(raw)
+            elif allow_global_default and user.get("is_global_admin"):
+                return ...
+            elif len(user["memberships"]) > 1 or not organization_id:
+                self._send_json({"error": "Wybierz organizację dla tego żądania."}, status=400)
+                return None
+            return organization_id
+
+        def _apply_workspace_read(self) -> bool:
+            user = self._require_user(READ_ROLES)
+            if not user:
+                return False
+            organization_id = self._workspace_organization_id(user, allow_global_default=True)
+            if organization_id is ...:
+                return True  # Preserve older system-owner callers with no explicit selection.
+            if organization_id is None:
+                return False
+            option = next((org for org in self._workspace_organizations(user) if org["id"] == organization_id), None)
+            if not option:
+                self._send_json({"error": "Brak dostępu do wybranej organizacji."}, status=403)
+                return False
+            self._cached_user = {
+                **user, "organization_id": organization_id,
+                "organization_slug": option["slug"], "organization_name": option["name"],
+                "capabilities": option["capabilities"], "role": option["role"],
+                "_workspace_membership_read": not option["legacy_writes"],
+            }
+            return True
+
+        def _allow_primary_workspace_scope(self) -> bool:
+            user = self._require_user(READ_ROLES)
+            if not user:
+                return False
+            organization_id = self._workspace_organization_id(user, allow_global_default=True)
+            if organization_id is None:
+                return False
+            if user.get("is_global_admin"):
+                return True
+            if organization_id == user.get("organization_id") and any(
+                org["id"] == organization_id and org["legacy_writes"] for org in self._workspace_organizations(user)
+            ):
+                return True
+            self._send_json({"error": "Ta operacja działa tylko w organizacji podstawowej."}, status=403)
+            return False
+
+        def _require_billing_workspace_user(self, capability: str) -> dict[str, Any] | None:
+            user = self._require_user(READ_ROLES)
+            if not user:
+                return None
+            organization_id = self._workspace_organization_id(user)
+            if organization_id is None:
+                return None
+            option = next((entry for entry in self._billing_workspace_options(user) if entry["id"] == organization_id), None)
+            if not option or capability not in option["capabilities"]:
+                self._send_json({"error": "Brak uprawnień do tej operacji w wybranej organizacji."}, status=403)
+                return None
+            return {**user, "organization_id": organization_id, "role": option["role"], "capabilities": option["capabilities"]}
+
+        def _allow_legacy_billing_write(self) -> bool:
+            user = self._require_user(WRITE_ROLES)
+            if not user:
+                return False
+            organization_id = self._workspace_organization_id(user)
+            if organization_id is None:
+                return False
+            if user.get("is_global_admin"):
+                return True  # Existing handler validates the explicit scope.
+            if organization_id == user.get("organization_id") and any(
+                member["organization_id"] == organization_id and member["membership_status"] == "active"
+                and member["role"] == user["role"] for member in user["memberships"]
+            ):
+                return True
+            self._send_json({"error": "Zapis jest niedostępny w tym kontekście organizacji."}, status=403)
+            return False
 
         def _resolve_knowledge_scope(
             self,

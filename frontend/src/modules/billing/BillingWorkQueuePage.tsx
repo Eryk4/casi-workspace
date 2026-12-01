@@ -210,7 +210,7 @@ function NextStepList({
 }
 
 export function BillingWorkQueuePage() {
-  const { selectedOrganizationId, selectedOrganization, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, selectedOrganization, status: organizationStatus, billingReadOnly } = useActiveOrganization();
   const [snapshot, setSnapshot] = useState<BillingCenterSnapshot | null>(null);
   const [loadedOrganizationId, setLoadedOrganizationId] = useState<string | null>(null);
   const [status, setStatus] = useState<BillingStatus>("idle");
@@ -597,6 +597,7 @@ export function BillingWorkQueuePage() {
             </Card>
           </div>
 
+          {!billingReadOnly ? <>
           <Card
             description="Decyzja porządkuje listę pracy. Nie oznacza rozliczenia płatności ani zamknięcia salda."
             title="Decyzja operacyjna sprawy"
@@ -748,6 +749,7 @@ export function BillingWorkQueuePage() {
               </Button>
             </form>
           </Card>
+          </> : null}
 
           <div className="module-grid module-grid--two">
             <Card
@@ -758,7 +760,7 @@ export function BillingWorkQueuePage() {
                 completingId={completingNextStepId}
                 rows={nextStepRows}
                 emptyDescription="Nie ma jeszcze aktywnych ręcznych kroków dla tej organizacji."
-                onComplete={handleNextStepComplete}
+                onComplete={billingReadOnly ? undefined : handleNextStepComplete}
                 onSnoozeCancel={cancelNextStepSnooze}
                 onSnoozeDateChange={(value) => {
                   setSnoozeNextStepDate(value);
@@ -791,7 +793,7 @@ export function BillingWorkQueuePage() {
             rows={workQueueView.firstRows}
             emptyTitle="Brak pilnych spraw"
             emptyDescription="Nie ma obecnie spraw z wysokim albo średnim priorytetem."
-            onDecision={startDecision}
+            onDecision={billingReadOnly ? undefined : startDecision}
           />
 
           <WorkQueueSection
@@ -800,7 +802,7 @@ export function BillingWorkQueuePage() {
             rows={workQueueView.paymentRows}
             emptyTitle="Brak wpłat do wyjaśnienia"
             emptyDescription="Nie ma wpłat oznaczonych jako problematyczne w obecnych danych."
-            onDecision={startDecision}
+            onDecision={billingReadOnly ? undefined : startDecision}
           />
 
           <WorkQueueSection
@@ -809,7 +811,7 @@ export function BillingWorkQueuePage() {
             rows={workQueueView.contactRows}
             emptyTitle="Brak płatników do kontaktu"
             emptyDescription="Nie ma obecnie płatników z sygnałem kontaktu w tym widoku."
-            onDecision={startDecision}
+            onDecision={billingReadOnly ? undefined : startDecision}
           />
 
           <WorkQueueSection
@@ -818,7 +820,7 @@ export function BillingWorkQueuePage() {
             rows={workQueueView.overpaymentRows}
             emptyTitle="Brak nadpłat do decyzji"
             emptyDescription="Nie ma widocznych nadpłat wymagających decyzji w tej organizacji."
-            onDecision={startDecision}
+            onDecision={billingReadOnly ? undefined : startDecision}
           />
 
           <WorkQueueSection

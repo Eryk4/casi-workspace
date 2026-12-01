@@ -221,6 +221,17 @@ class BillingCustomersHttpTests(unittest.TestCase):
         connection.close()
         return response, payload
 
+    def _read_as_admin(self, path: str):
+        response, payload = self._request(
+            "POST", "/api/session/login", json.dumps({"login": "admin", "password": "Admin1234"}),
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status, 200, payload)
+        return self._request(
+            "GET", f"{path}?organization_id={self.organization['organization_id']}",
+            headers={"Cookie": response.getheader("Set-Cookie")},
+        )
+
     def test_operator_can_create_family_and_student_via_api(self) -> None:
         headers = {"Content-Type": "application/json"}
         response, payload = self._request(
@@ -268,6 +279,8 @@ class BillingCustomersHttpTests(unittest.TestCase):
         self.assertEqual(response.status, 201)
 
         response, payload = self._request("GET", "/api/billing/students", headers={"Cookie": cookie})
+        self.assertEqual(response.status, 403)
+        response, payload = self._read_as_admin("/api/billing/students")
         self.assertEqual(response.status, 200)
         students = json.loads(payload.decode("utf-8"))
         self.assertEqual(len(students), 1)
@@ -315,6 +328,8 @@ class BillingCustomersHttpTests(unittest.TestCase):
         self.assertEqual(created["payer_contact_phone"], "700800900")
 
         response, payload = self._request("GET", "/api/billing/payers", headers={"Cookie": cookie})
+        self.assertEqual(response.status, 403)
+        response, payload = self._read_as_admin("/api/billing/payers")
         self.assertEqual(response.status, 200)
         payers = json.loads(payload.decode("utf-8"))
         self.assertEqual(len(payers), 1)

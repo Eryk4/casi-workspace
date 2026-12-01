@@ -7,6 +7,7 @@ from app.bootstrap import build_services
 from app.config import KNOWLEDGE_DIR
 from app.db import reset_database
 from app.demo_seed import SEED_INVOICES, seed_demo_data
+from tests import activate_legacy_default_fixture
 
 
 class DemoSeedTests(unittest.TestCase):
@@ -380,6 +381,7 @@ class DemoSeedTests(unittest.TestCase):
 
     def test_seed_demo_data_adds_demo_users_even_when_invoices_already_exist(self) -> None:
         self.auth_service.ensure_default_admin()
+        activate_legacy_default_fixture(self.services)
         self.invoice_service.create_invoice(dict(SEED_INVOICES[0]), actor="unittest")
 
         seed_demo_data(

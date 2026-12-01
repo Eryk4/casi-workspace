@@ -52,7 +52,7 @@ import {
 } from "./workItemsModel";
 
 export function WorkItemsPage() {
-  const { selectedOrganizationId, selectedOrganization, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, selectedOrganization, status: organizationStatus, workspaceReadOnly } = useActiveOrganization();
   const [items, setItems] = useState<WorkItemRecord[] | null>(null);
   const [status, setStatus] = useState<WorkItemsStatus>("idle");
   const [errorState, setErrorState] = useState<WorkItemsErrorState | null>(null);
@@ -252,7 +252,7 @@ export function WorkItemsPage() {
         key: "actions",
         header: "Akcja",
         align: "right",
-        render: (row) => (
+        render: (row) => workspaceReadOnly ? <span>Tylko odczyt</span> : (
           <Dropdown
             items={buildWorkItemActionMenuItems(row, currentUserId).map((item) => ({
               danger: item.danger,
@@ -277,7 +277,7 @@ export function WorkItemsPage() {
         ),
       },
     ],
-    [assigningItemId, closingItemId, currentUserId, currentUserOrganizationId, selectedOrganizationId, snoozingItemId, triggerWorkItemAction],
+    [assigningItemId, closingItemId, currentUserId, currentUserOrganizationId, selectedOrganizationId, snoozingItemId, triggerWorkItemAction, workspaceReadOnly],
   );
   const hasData = hasWorkItemsData(status, items);
   const organizationMissing = organizationStatus === "ready" && !canUseWorkItemOrganizationScope(selectedOrganizationId);

@@ -170,7 +170,8 @@ const documentColumns: Array<TableColumn<InvoiceRelatedDocumentRow>> = [
 ];
 
 export function InvoiceDetailPage({ invoiceId: requestedInvoiceId }: { invoiceId: number }) {
-  const { selectedOrganizationId, status: organizationStatus } = useActiveOrganization();
+  const { selectedOrganizationId, status: organizationStatus, workspaceReadOnly, capabilities } = useActiveOrganization();
+  const canReadRelatedWork = !workspaceReadOnly || capabilities.includes("work_items.read");
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [workItems, setWorkItems] = useState<WorkItemRecord[]>([]);
   const [status, setStatus] = useState<InvoiceDetailStatus>("idle");
@@ -208,7 +209,7 @@ export function InvoiceDetailPage({ invoiceId: requestedInvoiceId }: { invoiceId
           requestedInvoiceId,
           withActiveOrganizationQuery(selectedOrganizationId),
         ),
-        api.workItems(withActiveOrganizationQuery(selectedOrganizationId, { limit: 100 })),
+        canReadRelatedWork ? api.workItems(withActiveOrganizationQuery(selectedOrganizationId, { limit: 100 })) : [],
       ]);
       const nextWorkItems = readWorkItems(workItemsPayload);
       if (loadRequestIdRef.current !== requestId) {
@@ -228,7 +229,7 @@ export function InvoiceDetailPage({ invoiceId: requestedInvoiceId }: { invoiceId
       setErrorState(nextErrorState);
       setStatus(nextErrorState.status);
     }
-  }, [organizationStatus, requestedInvoiceId, selectedOrganizationId]);
+  }, [canReadRelatedWork, organizationStatus, requestedInvoiceId, selectedOrganizationId]);
 
   useEffect(() => {
     void loadDetail();
@@ -444,7 +445,7 @@ export function InvoiceDetailPage({ invoiceId: requestedInvoiceId }: { invoiceId
               description="Dodaje tylko notatkę operatora. Nie zmienia statusu, kwot, KSeF, OCR ani workflow faktury."
               title="Komentarz operatora"
             >
-              <form className="invoice-comment-form" onSubmit={handleCommentSubmit}>
+              {!workspaceReadOnly ? <form className="invoice-comment-form" onSubmit={handleCommentSubmit}>
                 <label className="invoice-comment-form__label" htmlFor="invoice-comment-note">
                   Treść komentarza
                 </label>
@@ -484,7 +485,7 @@ export function InvoiceDetailPage({ invoiceId: requestedInvoiceId }: { invoiceId
                 <Button disabled={commentSubmitting || !commentText.trim()} size="sm" type="submit">
                   {commentSubmitting ? "Dodawanie..." : "Dodaj komentarz"}
                 </Button>
-              </form>
+              </form> : null}
             </Card>
 
             <Card

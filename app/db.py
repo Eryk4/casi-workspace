@@ -4,6 +4,7 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Iterable
 
 from app.config import DATABASE_URL, SQLITE_DB_PATH, DB_ENGINE, ensure_database_directory
@@ -3201,6 +3202,7 @@ DROP TABLE IF EXISTS knowledge_processing_jobs;
 DROP TABLE IF EXISTS knowledge_document_versions;
 DROP TABLE IF EXISTS knowledge_folder_watchers;
 DROP TABLE IF EXISTS organization_memberships;
+DROP TABLE IF EXISTS organization_ownership;
 DROP TABLE IF EXISTS organization_whiteboard_events;
 DROP TABLE IF EXISTS organization_modules;
 DROP TABLE IF EXISTS user_capabilities;
@@ -3267,6 +3269,7 @@ DROP TABLE IF EXISTS knowledge_processing_jobs CASCADE;
 DROP TABLE IF EXISTS knowledge_document_versions CASCADE;
 DROP TABLE IF EXISTS knowledge_folder_watchers CASCADE;
 DROP TABLE IF EXISTS organization_memberships CASCADE;
+DROP TABLE IF EXISTS organization_ownership CASCADE;
 DROP TABLE IF EXISTS organization_whiteboard_events CASCADE;
 DROP TABLE IF EXISTS organization_modules CASCADE;
 DROP TABLE IF EXISTS user_capabilities CASCADE;
@@ -5215,43 +5218,27 @@ def _ensure_user_capability_defaults(connection: DatabaseConnection) -> None:
 
 
 def _ensure_organization_membership_defaults(connection: DatabaseConnection) -> None:
-    rows = connection.execute(
-        """
-        SELECT user_id, organization_id, role, is_active
-        FROM users
-        """
-    ).fetchall()
+    # Backfill legacy accounts only; existing memberships are managed by account writes.
+    # Rebuilding them here changes their identity and audit dates on every bootstrap.
     timestamp = now_iso()
-    for row in rows:
-        user_id = int(row["user_id"])
-        connection.execute(
-            "DELETE FROM organization_memberships WHERE user_id = ? AND is_primary = 1",
-            (user_id,),
+    connection.execute(
+        """
+        INSERT INTO organization_memberships (
+            user_id, organization_id, role, membership_status, is_primary, granted_at, updated_at
         )
-        if row["organization_id"] is None:
-            continue
-        membership_status = "active" if int(row["is_active"] or 0) else "inactive"
-        connection.execute(
-            """
-            INSERT INTO organization_memberships (
-                user_id,
-                organization_id,
-                role,
-                membership_status,
-                is_primary,
-                granted_at,
-                updated_at
-            ) VALUES (?, ?, ?, ?, 1, ?, ?)
-            """,
-            (
-                user_id,
-                int(row["organization_id"]),
-                str(row["role"] or ""),
-                membership_status,
-                timestamp,
-                timestamp,
-            ),
-        )
+        SELECT u.user_id, u.organization_id, COALESCE(u.role, ''),
+               CASE WHEN COALESCE(u.is_active, 0) <> 0 THEN 'active' ELSE 'inactive' END, 1, ?, ?
+        FROM users u
+        WHERE u.organization_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM organization_memberships om
+              WHERE om.user_id = u.user_id
+                AND (om.is_primary = 1 OR om.organization_id = u.organization_id)
+          )
+        ON CONFLICT (user_id, organization_id) DO NOTHING
+        """,
+        (timestamp, timestamp),
+    )
 
 
 def _ensure_user_telegram_reminder_defaults(connection: DatabaseConnection) -> None:
@@ -5660,6 +5647,7 @@ def _apply_database_schema_bootstrap(connection: DatabaseConnection) -> None:
     )
     _ensure_user_capabilities_schema(connection)
     _ensure_organization_memberships_schema(connection)
+    _ensure_organization_ownership_schema(connection)
     _ensure_organization_modules_schema(connection)
     _ensure_email_import_history_schema(connection)
     _ensure_ksef_import_history_schema(connection)
@@ -5694,7 +5682,24 @@ def _apply_database_schema_bootstrap(connection: DatabaseConnection) -> None:
     _ensure_schema_metadata(connection)
 
 
-CURRENT_SCHEMA_VERSION = "1"
+CURRENT_SCHEMA_VERSION = "2"
+
+
+def _ensure_organization_ownership_schema(connection: DatabaseConnection) -> None:
+    id_type = "BIGINT" if connection.backend == "postgresql" else "INTEGER"
+    connection.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS organization_ownership (
+            organization_id {id_type} PRIMARY KEY NOT NULL REFERENCES organizations(organization_id),
+            owner_user_id {id_type} NOT NULL UNIQUE REFERENCES users(user_id),
+            pending_recipient_user_id {id_type} REFERENCES users(user_id),
+            pending_transfer_id TEXT,
+            CHECK ((pending_recipient_user_id IS NULL AND pending_transfer_id IS NULL)
+                OR (pending_recipient_user_id IS NOT NULL AND pending_transfer_id IS NOT NULL
+                    AND pending_recipient_user_id <> owner_user_id))
+        )
+        """
+    )
 
 
 def _ensure_schema_metadata(connection: DatabaseConnection) -> None:
@@ -5819,8 +5824,57 @@ def reset_database() -> None:
             connection.close()
 
 
+_scoped_write_connection: ContextVar[DatabaseConnection | None] = ContextVar(
+    "scoped_write_connection", default=None
+)
+
+_organization_identity_locked: ContextVar[bool] = ContextVar("organization_identity_locked", default=False)
+
+
+@contextmanager
+def organization_identity_write():
+    """Serialize rare identity writes across organizations (accounts can move across them)."""
+    if _organization_identity_locked.get():
+        yield
+        return
+    with get_connection() as connection:
+        if connection.backend == "sqlite":
+            connection.execute("BEGIN IMMEDIATE")
+        else:
+            connection.execute("SELECT pg_advisory_xact_lock(4341534902)").fetchone()
+        connection_token = _scoped_write_connection.set(connection)
+        lock_token = _organization_identity_locked.set(True)
+        try:
+            yield
+        finally:
+            _organization_identity_locked.reset(lock_token)
+            _scoped_write_connection.reset(connection_token)
+
+
+@contextmanager
+def billing_organization_write(organization_id: int):
+    """Serialize model changes and charge generation; commit their write set together."""
+    with get_connection() as connection:
+        if connection.backend == "sqlite":
+            connection.execute("BEGIN IMMEDIATE")
+        else:
+            connection.execute(
+                "SELECT organization_id FROM organizations WHERE organization_id = ? FOR UPDATE",
+                (organization_id,),
+            ).fetchone()
+        token = _scoped_write_connection.set(connection)
+        try:
+            yield
+        finally:
+            _scoped_write_connection.reset(token)
+
+
 @contextmanager
 def get_connection():
+    scoped_connection = _scoped_write_connection.get()
+    if scoped_connection is not None:
+        yield scoped_connection
+        return
     connection = _open_connection()
     try:
         yield connection

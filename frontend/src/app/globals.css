@@ -2834,6 +2834,14 @@ input {
   margin-top: 1rem;
 }
 
+.billing-generation-fields,
+.module-form-fields {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
 .module-field {
   display: grid;
   gap: 0.35rem;
